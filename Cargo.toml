@@ -13,6 +13,8 @@ rust-version = "1.85"
 
 [workspace.dependencies]
 indexmap = { version = "2", features = ["serde"] }
+oxilangtag = "0.1"
+rust_iso639 = "0.1"
 serde = { version = "1", features = ["derive"] }
 thiserror = "2"
 toml = { version = "1.2", features = ["preserve_order"] }
