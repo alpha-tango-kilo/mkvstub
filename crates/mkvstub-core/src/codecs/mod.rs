@@ -2,6 +2,7 @@
 //! the stub frames written for every track.
 
 mod aac;
+mod ac3;
 mod ass;
 mod avc;
 mod bits;
@@ -56,6 +57,7 @@ pub(crate) trait CodecImpl {
 pub(crate) fn implementation(codec: Codec) -> Option<&'static dyn CodecImpl> {
     match codec {
         Codec::Aac => Some(&aac::Aac),
+        Codec::Ac3 => Some(&ac3::Ac3),
         Codec::Ass => Some(&ass::Ass),
         Codec::Avc => Some(&avc::Avc),
         Codec::Flac => Some(&flac::Flac),

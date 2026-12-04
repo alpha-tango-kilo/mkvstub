@@ -41,6 +41,11 @@ VLC_ALLOWED = [
     # VLC's AAC decoder outputs nothing for the first frame (decoder delay)
     # and says so; it does for AAC encoded by ffmpeg too.
     re.compile(r"faad decoder warning: decoded zero sample$"),
+    # For AC-3, VLC tries a decoder before its packetizer has read a frame
+    # header, so the sample rate is still 0; then it finds the rate and plays
+    # through another decoder. It does this for AC-3 encoded by ffmpeg too.
+    re.compile(r"main audio output error: too low audio sample frequency \(0\)$"),
+    re.compile(r"main decoder error: failed to create audio output$"),
     # VLC probes avcodec for subtitles before choosing its own decoder.
     re.compile(
         r"avcodec decoder warning: refusing to decode non validated subtitle codec"
