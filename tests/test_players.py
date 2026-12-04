@@ -107,6 +107,7 @@ def audio_cases(
 
 
 CASES = [
+    *audio_cases(codec.MP3, "A_MPEG/L3", "mp3", {"1.0": "mono", "2.0": "stereo"}),
     *audio_cases(
         codec.OPUS,
         "A_OPUS",

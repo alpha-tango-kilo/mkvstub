@@ -5,6 +5,7 @@ mod ass;
 mod avc;
 mod bits;
 mod flac;
+mod mp3;
 mod opus;
 mod pgs;
 mod srt;
@@ -56,6 +57,7 @@ pub(crate) fn implementation(codec: Codec) -> Option<&'static dyn CodecImpl> {
         Codec::Ass => Some(&ass::Ass),
         Codec::Avc => Some(&avc::Avc),
         Codec::Flac => Some(&flac::Flac),
+        Codec::Mp3 => Some(&mp3::Mp3),
         Codec::Opus => Some(&opus::Opus),
         Codec::Pgs => Some(&pgs::Pgs),
         Codec::Srt => Some(&srt::Srt),
