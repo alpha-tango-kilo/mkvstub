@@ -6,6 +6,7 @@ mod avc;
 mod bits;
 mod pgs;
 mod srt;
+mod vobsub;
 mod webvtt;
 
 use crate::{codec::Codec, resolve::Track};
@@ -43,6 +44,7 @@ pub(crate) fn implementation(codec: Codec) -> Option<&'static dyn CodecImpl> {
         Codec::Avc => Some(&avc::Avc),
         Codec::Pgs => Some(&pgs::Pgs),
         Codec::Srt => Some(&srt::Srt),
+        Codec::VobSub => Some(&vobsub::VobSub),
         Codec::WebVtt => Some(&webvtt::WebVtt),
         _ => None,
     }

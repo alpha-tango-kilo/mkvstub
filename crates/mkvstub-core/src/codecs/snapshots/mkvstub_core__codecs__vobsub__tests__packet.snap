@@ -1,0 +1,5 @@
+---
+source: crates/mkvstub-core/src/codecs/vobsub.rs
+expression: "hex.join(\" \")"
+---
+00 1e 00 06 90 90 00 00 00 06 03 00 10 04 00 f0 05 00 00 01 00 00 01 06 00 04 00 05 01 ff

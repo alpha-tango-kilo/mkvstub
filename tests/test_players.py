@@ -199,6 +199,19 @@ CASES = [
         ],
     ),
     Case(
+        id="vobsub",
+        build=lambda: video().subtitle(codec=codec.VOBSUB),
+        tracks=[
+            VIDEO,
+            Track(
+                "subtitle",
+                "S_VOBSUB",
+                "dvd_subtitle",
+                ffprobe_fields={"width": 720, "height": 480},
+            ),
+        ],
+    ),
+    Case(
         id="webvtt",
         build=lambda: video().subtitle(codec=codec.WEBVTT),
         tracks=[VIDEO, Track("subtitle", "S_TEXT/WEBVTT", None)],
