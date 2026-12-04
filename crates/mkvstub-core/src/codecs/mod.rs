@@ -4,6 +4,7 @@
 mod ass;
 mod avc;
 mod bits;
+mod pgs;
 mod srt;
 mod webvtt;
 
@@ -40,6 +41,7 @@ pub(crate) fn implementation(codec: Codec) -> Option<&'static dyn CodecImpl> {
     match codec {
         Codec::Ass => Some(&ass::Ass),
         Codec::Avc => Some(&avc::Avc),
+        Codec::Pgs => Some(&pgs::Pgs),
         Codec::Srt => Some(&srt::Srt),
         Codec::WebVtt => Some(&webvtt::WebVtt),
         _ => None,

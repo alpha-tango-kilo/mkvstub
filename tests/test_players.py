@@ -186,6 +186,19 @@ CASES = [
         tracks=[VIDEO, Track("subtitle", "S_TEXT/ASS", "ass")],
     ),
     Case(
+        id="pgs",
+        build=lambda: video().subtitle(codec=codec.PGS),
+        tracks=[
+            VIDEO,
+            Track(
+                "subtitle",
+                "S_HDMV/PGS",
+                "hdmv_pgs_subtitle",
+                ffprobe_fields={"width": 1920, "height": 1080},
+            ),
+        ],
+    ),
+    Case(
         id="webvtt",
         build=lambda: video().subtitle(codec=codec.WEBVTT),
         tracks=[VIDEO, Track("subtitle", "S_TEXT/WEBVTT", None)],
