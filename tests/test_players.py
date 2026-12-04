@@ -187,6 +187,16 @@ def test_ffprobe(case: Case, path: Path) -> None:
         assert track.ffprobe_tags.items() <= tags.items()
         assert stream["disposition"]["default"] == int(track.default)
         assert stream["disposition"]["forced"] == int(track.forced)
+    # ffprobe decoded the one frame of every track whose codec it recognises.
+    # Subtitle frames don't say which stream they're from, so those are
+    # counted instead.
+    frames = info["frames"]
+    decoded = {frame["stream_index"] for frame in frames if "stream_index" in frame}
+    for index, track in enumerate(case.tracks):
+        if track.kind != "subtitle" and track.ffprobe_codec is not None:
+            assert index in decoded, f"track {index + 1} wasn't decoded"
+    subtitles = [t for t in case.tracks if t.kind == "subtitle" and t.ffprobe_codec]
+    assert len([f for f in frames if f["media_type"] == "subtitle"]) == len(subtitles)
 
 
 def test_ffmpeg_decodes(case: Case, path: Path) -> None:
@@ -225,6 +235,9 @@ def test_mpv(case: Case, path: Path) -> None:
         numbers[track.kind] += 1
         selection = {"video": "no", "audio": "no", "subtitle": "no"}
         selection[track.kind] = str(numbers[track.kind])
+        if track.kind == "subtitle" and has_audio_or_video:
+            # Play subtitles over video, so mpv decodes them.
+            selection["video"] = "auto"
         run = mpv(
             path,
             [
@@ -233,10 +246,11 @@ def test_mpv(case: Case, path: Path) -> None:
                 f"--sid={selection['subtitle']}",
             ],
         )
-        if has_audio_or_video or track.kind != "subtitle":
+        if has_audio_or_video:
             assert (run.returncode, run.output) == (0, [])
         else:
-            # mpv won't play a file with only subtitles selected.
+            # mpv won't play a file with only subtitles. This case goes away
+            # once every file must have a video track.
             assert (run.returncode, run.output) == (
                 2,
                 ["No video or audio streams selected."],

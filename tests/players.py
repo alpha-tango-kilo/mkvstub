@@ -45,6 +45,7 @@ VLC_ALLOWED = [
     # The dummy video output has nowhere to draw subtitles.
     re.compile(r"main decoder warning: no vout found, dropping subpicture"),
     re.compile(r"main decoder warning: can't get output subpicture"),
+    re.compile(r"libass decoder warning: can't get spu buffer"),
 ]
 
 
@@ -141,7 +142,8 @@ def ffmpeg_problems(lines: list[str], unrecognised: set[int]) -> list[str]:
 
 
 def ffprobe(path: Path) -> tuple[list[str], dict[str, Any]]:
-    """ffprobe's warnings and its stream and format metadata."""
+    """ffprobe's warnings and its stream, format and frame metadata. Showing
+    frames makes ffprobe decode every stream, subtitles included."""
     run = _run(
         [
             "ffprobe",
@@ -149,6 +151,7 @@ def ffprobe(path: Path) -> tuple[list[str], dict[str, Any]]:
             "warning",
             "-show_streams",
             "-show_format",
+            "-show_frames",
             "-of",
             "json",
             str(path),
@@ -221,6 +224,8 @@ def vlc(path: Path) -> Run:
                 "--no-dbus",
                 "--no-plugins-cache",
                 "--play-and-exit",
+                # Select the first subtitle track, so it's decoded.
+                "--sub-track=0",
                 "--verbose=2",
                 str(path),
             ],
