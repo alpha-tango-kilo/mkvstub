@@ -9,6 +9,29 @@ from dataclasses import dataclass
 from typing import ClassVar, Literal
 
 type HevcTier = Literal["main", "high"]
+type AvcProfile = Literal["baseline", "main", "high"]
+type AvcLevel = Literal[
+    "1",
+    "1b",
+    "1.1",
+    "1.2",
+    "1.3",
+    "2",
+    "2.1",
+    "2.2",
+    "3",
+    "3.1",
+    "3.2",
+    "4",
+    "4.1",
+    "4.2",
+    "5",
+    "5.1",
+    "5.2",
+    "6",
+    "6.1",
+    "6.2",
+]
 
 
 @dataclass(frozen=True)
@@ -50,11 +73,11 @@ class Av1(VideoCodec):
 
 @dataclass(frozen=True)
 class Avc(VideoCodec):
-    """H.264 / AVC."""
+    """H.264 / AVC. Defaults: profile `high`, level `4`."""
 
     spec_name: ClassVar[str] = "avc"
-    profile: str | None = None
-    level: str | None = None
+    profile: AvcProfile | None = None
+    level: AvcLevel | None = None
 
     def _spec_fields(self) -> dict[str, object]:
         return _with_params(

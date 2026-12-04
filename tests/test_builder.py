@@ -1,6 +1,7 @@
 """Behaviour of the Python builder. Only SRT is implemented so far, so
 files are built from SRT tracks."""
 
+import re
 from pathlib import Path
 
 import pytest
@@ -99,6 +100,14 @@ def test_tag_suffixes_and_explicit_form() -> None:
 def test_invalid_tag_suffix_raises() -> None:
     with pytest.raises(MkvstubError, match='invalid file tags: tag "FOO-jp"'):
         MkvBuilder(tags={"FOO-jp": "x"})
+
+
+def test_invalid_codec_parameter_raises() -> None:
+    with pytest.raises(
+        MkvstubError,
+        match=re.escape('invalid codec parameter: unknown avc level "4.0"'),
+    ):
+        MkvBuilder.from_toml('[[video]]\ncodec = "avc"\nlevel = "4.0"')
 
 
 def test_invalid_toml_raises() -> None:

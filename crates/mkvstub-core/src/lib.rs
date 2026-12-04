@@ -5,6 +5,7 @@ pub mod codec;
 mod codecs;
 pub mod defaults;
 pub mod lang;
+pub mod params;
 pub mod resolve;
 pub mod spec;
 pub mod tags;

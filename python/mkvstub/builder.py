@@ -50,9 +50,11 @@ class MkvBuilder:
 
     @classmethod
     def from_toml(cls, text: str) -> Self:
-        """A builder holding the spec in a TOML string."""
+        """A builder holding the spec in a TOML string, validated like the
+        builder methods."""
         builder = cls()
         builder._spec = _core.from_toml(text)
+        _core.validate(builder._spec)
         return builder
 
     @classmethod

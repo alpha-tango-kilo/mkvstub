@@ -12,6 +12,7 @@ MkvBuilder(name="x").video(codec=codec.HEVC).audio(
     codec=codec.OPUS, channel_layout="5.1"
 )
 MkvBuilder().video(codec=codec.Hevc(tier="high"), colour_space="bt2020nc")
+MkvBuilder().video(codec=codec.Avc(profile="main", level="3.1"))
 
 # A codec of the wrong kind.
 MkvBuilder().video(codec=codec.OPUS)  # ty: ignore[invalid-argument-type]
@@ -20,6 +21,8 @@ MkvBuilder().subtitle(codec=codec.AAC)  # ty: ignore[invalid-argument-type]
 
 # Values outside their Literal types.
 codec.Hevc(tier="ultra")  # ty: ignore[invalid-argument-type]
+codec.Avc(level="4.0")  # ty: ignore[invalid-argument-type]
+codec.Avc(profile="high10")  # ty: ignore[invalid-argument-type]
 MkvBuilder().audio(codec=codec.AAC, channel_layout="stereo")  # ty: ignore[invalid-argument-type]
 MkvBuilder().video(codec=codec.AVC, colour_space="xyz")  # ty: ignore[invalid-argument-type]
 

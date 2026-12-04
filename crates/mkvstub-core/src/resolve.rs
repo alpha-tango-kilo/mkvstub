@@ -4,7 +4,7 @@
 //! Codec-specific parameters (profile and level) are validated by each
 //! codec as it's implemented.
 
-use std::fmt;
+use std::{fmt, str::FromStr};
 
 use thiserror::Error;
 
@@ -12,7 +12,8 @@ use crate::{
     codec::{Codec, TrackKind},
     defaults,
     lang::{Language, LanguageError},
-    spec::{self, ChannelLayout, ColourSpace, ColourTransfer, HevcTier, Spec},
+    params::{CodecParams, UnknownParam},
+    spec::{self, ChannelLayout, ColourSpace, ColourTransfer, Spec},
     tags::{self, Tag, TagError},
 };
 
@@ -48,6 +49,8 @@ pub struct Track {
     pub tags: Vec<Tag>,
     /// Settings that depend on the kind of track.
     pub params: Params,
+    /// The codec's parameters, such as profile and level.
+    pub codec_params: CodecParams,
 }
 
 /// Settings that depend on the kind of track.
@@ -74,12 +77,6 @@ pub struct Video {
     pub colour_transfer: Option<ColourTransfer>,
     /// The Dolby Vision profile, if any.
     pub dv_profile: Option<u8>,
-    /// The codec profile, as given.
-    pub profile: Option<String>,
-    /// The HEVC tier, if given.
-    pub tier: Option<HevcTier>,
-    /// The codec level, as given.
-    pub level: Option<String>,
 }
 
 /// An audio track's settings.
@@ -99,9 +96,6 @@ impl Default for Video {
             colour_space: ColourSpace::default(),
             colour_transfer: None,
             dv_profile: None,
-            profile: None,
-            tier: None,
-            level: None,
         }
     }
 }
@@ -189,6 +183,14 @@ pub enum ResolveError {
         /// The track.
         track: TrackRef,
     },
+    /// A profile or level that isn't valid for the codec.
+    #[error("{track}: invalid codec parameter")]
+    Param {
+        /// The track.
+        track: TrackRef,
+        /// Which parameter is invalid.
+        source: UnknownParam,
+    },
     /// A tier on a codec other than HEVC.
     #[error("{track}: only HEVC has a tier")]
     Tier {
@@ -252,8 +254,9 @@ pub fn resolve(spec: &Spec) -> Result<File, ResolveError> {
             forced: video.forced,
             tags: &video.tags,
         };
-        let params = Params::Video(resolve_video(track, video)?);
-        tracks.push(common.resolve(track, number(), params)?);
+        let (settings, codec_params) = resolve_video(track, video)?;
+        let params = Params::Video(settings);
+        tracks.push(common.resolve(track, number(), params, codec_params)?);
     }
     for (i, audio) in spec.audio.iter().enumerate() {
         let track = TrackRef {
@@ -269,7 +272,12 @@ pub fn resolve(spec: &Spec) -> Result<File, ResolveError> {
             tags: &audio.tags,
         };
         let params = Params::Audio(resolve_audio(track, audio)?);
-        tracks.push(common.resolve(track, number(), params)?);
+        tracks.push(common.resolve(
+            track,
+            number(),
+            params,
+            CodecParams::None,
+        )?);
     }
     for (i, subtitle) in spec.subtitle.iter().enumerate() {
         let track = TrackRef {
@@ -284,7 +292,12 @@ pub fn resolve(spec: &Spec) -> Result<File, ResolveError> {
             forced: subtitle.forced,
             tags: &subtitle.tags,
         };
-        tracks.push(common.resolve(track, number(), Params::Subtitle)?);
+        tracks.push(common.resolve(
+            track,
+            number(),
+            Params::Subtitle,
+            CodecParams::None,
+        )?);
     }
 
     let attachments = spec
@@ -322,6 +335,7 @@ impl Common<'_> {
         track: TrackRef,
         number: u64,
         params: Params,
+        codec_params: CodecParams,
     ) -> Result<Track, ResolveError> {
         let codec = self.codec;
         if codec.kind() != track.kind {
@@ -345,6 +359,7 @@ impl Common<'_> {
             forced: self.forced,
             tags,
             params,
+            codec_params,
         })
     }
 }
@@ -352,7 +367,7 @@ impl Common<'_> {
 fn resolve_video(
     track: TrackRef,
     video: &spec::Video,
-) -> Result<Video, ResolveError> {
+) -> Result<(Video, CodecParams), ResolveError> {
     let (width, height) = (video.width, video.height);
     if width == 0 || height == 0 {
         return Err(ResolveError::ZeroSize { track });
@@ -375,16 +390,40 @@ fn resolve_video(
             });
         }
     }
-    Ok(Video {
+    let codec_params = match video.codec {
+        Codec::Avc => CodecParams::Avc {
+            profile: parse_param(track, video.profile.as_deref())?,
+            level: parse_param(track, video.level.as_deref())?,
+        },
+        _ => CodecParams::Untyped {
+            profile: video.profile.clone(),
+            tier: video.tier,
+            level: video.level.clone(),
+        },
+    };
+    let settings = Video {
         width,
         height,
         colour_space: video.colour_space,
         colour_transfer: video.colour_transfer,
         dv_profile: video.dv_profile,
-        profile: video.profile.clone(),
-        tier: video.tier,
-        level: video.level.clone(),
-    })
+    };
+    Ok((settings, codec_params))
+}
+
+/// Parses a codec parameter, or takes its default when it isn't given.
+fn parse_param<T>(
+    track: TrackRef,
+    value: Option<&str>,
+) -> Result<T, ResolveError>
+where
+    T: FromStr<Err = UnknownParam> + Default,
+{
+    value
+        .map(str::parse)
+        .transpose()
+        .map(Option::unwrap_or_default)
+        .map_err(|source| ResolveError::Param { track, source })
 }
 
 fn resolve_audio(
@@ -415,6 +454,7 @@ fn resolve_audio(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::params::{AvcLevel, AvcProfile};
 
     fn resolved(toml: &str) -> File {
         resolve(&Spec::from_toml(toml).unwrap()).unwrap()
@@ -576,6 +616,42 @@ mod tests {
     fn zero_sizes_are_errors() {
         let err = error("[[video]]\ncodec = \"avc\"\nwidth = 0");
         assert!(matches!(err, ResolveError::ZeroSize { .. }), "{err}");
+    }
+
+    #[test]
+    fn avc_params_default_and_parse() {
+        let codec_params =
+            |toml: &str| resolved(toml).tracks[0].codec_params.clone();
+        assert_eq!(
+            codec_params("[[video]]\ncodec = \"avc\""),
+            CodecParams::Avc {
+                profile: AvcProfile::High,
+                level: AvcLevel::L4,
+            }
+        );
+        assert_eq!(
+            codec_params(
+                "[[video]]\ncodec = \"avc\"\nprofile = \"main\"\nlevel = \
+                 \"3.1\""
+            ),
+            CodecParams::Avc {
+                profile: AvcProfile::Main,
+                level: AvcLevel::L3_1,
+            }
+        );
+        assert_eq!(
+            codec_params("[[subtitle]]\ncodec = \"srt\""),
+            CodecParams::None
+        );
+    }
+
+    #[test]
+    fn invalid_avc_params_are_errors() {
+        let err = error("[[video]]\ncodec = \"avc\"\nlevel = \"4.0\"");
+        assert_eq!(err.to_string(), "video track 1: invalid codec parameter");
+        assert!(matches!(err, ResolveError::Param { .. }), "{err}");
+        let err = error("[[video]]\ncodec = \"avc\"\nprofile = \"high10\"");
+        assert!(matches!(err, ResolveError::Param { .. }), "{err}");
     }
 
     #[test]
