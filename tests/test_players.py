@@ -8,7 +8,7 @@ from typing import Any, Literal
 
 import pytest
 
-from mkvstub import MkvBuilder, codec
+from mkvstub import FPS_59_94, MkvBuilder, codec
 from players import (
     FFMPEG_UNRECOGNISED_CODEC_IDS,
     attachment_streams,
@@ -86,6 +86,36 @@ CASES = [
                     "r_frame_rate": "24000/1001",
                 },
                 mkvmerge_fields={"default_duration": 41_708_333},
+            )
+        ],
+    ),
+    Case(
+        id="avc-25fps",
+        build=lambda: MkvBuilder().video(codec=codec.AVC, frame_rate=25),
+        tracks=[
+            Track(
+                "video",
+                "V_MPEG4/ISO/AVC",
+                "h264",
+                default=True,
+                ffprobe_fields={"r_frame_rate": "25/1"},
+                mkvmerge_fields={"default_duration": 40_000_000},
+            )
+        ],
+    ),
+    Case(
+        id="avc-59.94fps",
+        build=lambda: MkvBuilder().video(codec=codec.AVC, frame_rate=FPS_59_94),
+        tracks=[
+            Track(
+                "video",
+                "V_MPEG4/ISO/AVC",
+                "h264",
+                default=True,
+                # ffmpeg derives a rate from DefaultDuration with numerator and
+                # denominator capped at 30000, so it can't report 60000/1001.
+                ffprobe_fields={"r_frame_rate": "19001/317"},
+                mkvmerge_fields={"default_duration": 16_683_333},
             )
         ],
     ),

@@ -5,7 +5,7 @@ an unused ignore as an error, so if one of these stops being a type error,
 the check fails.
 """
 
-from mkvstub import MkvBuilder, codec
+from mkvstub import FPS_59_94, MkvBuilder, codec
 
 # Correct usage type-checks.
 MkvBuilder(name="x").video(codec=codec.HEVC).audio(
@@ -13,6 +13,9 @@ MkvBuilder(name="x").video(codec=codec.HEVC).audio(
 )
 MkvBuilder().video(codec=codec.Hevc(tier="high"), colour_space="bt2020nc")
 MkvBuilder().video(codec=codec.Avc(profile="main", level="3.1"))
+MkvBuilder().video(codec=codec.AVC, frame_rate=FPS_59_94).video(
+    codec=codec.AVC, frame_rate=25
+)
 
 # A codec of the wrong kind.
 MkvBuilder().video(codec=codec.OPUS)  # ty: ignore[invalid-argument-type]
@@ -25,6 +28,7 @@ codec.Avc(level="4.0")  # ty: ignore[invalid-argument-type]
 codec.Avc(profile="high10")  # ty: ignore[invalid-argument-type]
 MkvBuilder().audio(codec=codec.AAC, channel_layout="stereo")  # ty: ignore[invalid-argument-type]
 MkvBuilder().video(codec=codec.AVC, colour_space="xyz")  # ty: ignore[invalid-argument-type]
+MkvBuilder().video(codec=codec.AVC, frame_rate=23.976)  # ty: ignore[invalid-argument-type]
 
 # Keyword-only arguments and required fields.
 MkvBuilder().video(codec.AVC)  # ty: ignore[missing-argument, too-many-positional-arguments]

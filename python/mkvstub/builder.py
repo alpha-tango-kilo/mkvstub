@@ -8,6 +8,7 @@ import tempfile as _tempfile
 from collections.abc import Generator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
+from fractions import Fraction
 from pathlib import Path
 from typing import Any, Literal, Self
 
@@ -21,6 +22,12 @@ type ColourTransfer = Literal[
 type ChannelLayout = Literal[
     "1.0", "2.0", "2.1", "3.0", "4.0", "5.0", "5.1", "6.1", "7.1"
 ]
+
+
+#: NTSC frame rates, which aren't whole numbers.
+FPS_23_976 = Fraction(24000, 1001)
+FPS_29_97 = Fraction(30000, 1001)
+FPS_59_94 = Fraction(60000, 1001)
 
 
 @dataclass(frozen=True)
@@ -76,11 +83,13 @@ class MkvBuilder:
         colour_space: ColourSpace | None = None,
         colour_transfer: ColourTransfer | None = None,
         dv_profile: int | None = None,
+        frame_rate: int | Fraction | None = None,
     ) -> Self:
         """Add a video track.
 
         Defaults: language `und`; default flag set for the first video track
-        only; not forced; 1920x1080; colour space `yuv`.
+        only; not forced; 1920x1080; colour space `yuv`; frame rate
+        `FPS_23_976`. Every video track in a file must share one frame rate.
         """
         return self._add(
             "video",
@@ -96,6 +105,7 @@ class MkvBuilder:
                 colour_space=colour_space,
                 colour_transfer=colour_transfer,
                 dv_profile=dv_profile,
+                frame_rate=_frame_rate(frame_rate),
             ),
         )
 
@@ -186,6 +196,17 @@ def write_tempfile(data: bytes) -> Generator[Path]:
         path = Path(directory) / "stub.mkv"
         path.write_bytes(data)
         yield path
+
+
+def _frame_rate(rate: int | Fraction | None) -> int | str | None:
+    """A frame rate as a spec value: an integer or a `"num/den"` ratio."""
+    match rate:
+        case Fraction() if rate.denominator != 1:
+            return f"{rate.numerator}/{rate.denominator}"
+        case Fraction():
+            return rate.numerator
+        case _:
+            return rate
 
 
 def _fields(**fields: object) -> dict[str, object]:

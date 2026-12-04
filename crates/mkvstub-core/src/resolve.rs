@@ -13,7 +13,7 @@ use crate::{
     defaults,
     lang::{Language, LanguageError},
     params::{CodecParams, UnknownParam},
-    spec::{self, ChannelLayout, ColourSpace, ColourTransfer, Spec},
+    spec::{self, ChannelLayout, ColourSpace, ColourTransfer, FrameRate, Spec},
     tags::{self, Tag, TagError},
 };
 
@@ -28,6 +28,9 @@ pub struct File {
     pub tracks: Vec<Track>,
     /// Attached files.
     pub attachments: Vec<Attachment>,
+    /// The video frame rate, shared by every video track; the default when
+    /// there are none. Every track lasts two frames at this rate.
+    pub frame_rate: FrameRate,
 }
 
 /// A fully specified track.
@@ -77,6 +80,8 @@ pub struct Video {
     pub colour_transfer: Option<ColourTransfer>,
     /// The Dolby Vision profile, if any.
     pub dv_profile: Option<u8>,
+    /// The frame rate.
+    pub frame_rate: FrameRate,
 }
 
 /// An audio track's settings.
@@ -96,6 +101,7 @@ impl Default for Video {
             colour_space: ColourSpace::default(),
             colour_transfer: None,
             dv_profile: None,
+            frame_rate: FrameRate::default(),
         }
     }
 }
@@ -182,6 +188,20 @@ pub enum ResolveError {
     ZeroSize {
         /// The track.
         track: TrackRef,
+    },
+    /// A video track whose frame rate differs from the first video track's.
+    /// Every track lasts two video frames, so all video must share a rate.
+    #[error(
+        "{track}: frame rate {frame_rate} differs from video track 1's \
+         {first}; every video track must have the same frame rate"
+    )]
+    FrameRate {
+        /// The track.
+        track: TrackRef,
+        /// Its frame rate.
+        frame_rate: FrameRate,
+        /// The first video track's frame rate.
+        first: FrameRate,
     },
     /// An odd width or height for a codec that can't express one.
     #[error("{track}: {codec} needs an even width and height")]
@@ -319,11 +339,32 @@ pub fn resolve(spec: &Spec) -> Result<File, ResolveError> {
         })
         .collect();
 
+    let frame_rate = spec
+        .video
+        .first()
+        .map_or_else(FrameRate::default, |video| video.frame_rate);
+    if let Some((i, video)) = spec
+        .video
+        .iter()
+        .enumerate()
+        .find(|(_, video)| video.frame_rate != frame_rate)
+    {
+        return Err(ResolveError::FrameRate {
+            track: TrackRef {
+                kind: TrackKind::Video,
+                index: i + 1,
+            },
+            frame_rate: video.frame_rate,
+            first: frame_rate,
+        });
+    }
+
     Ok(File {
         title: spec.name.clone(),
         tags,
         tracks,
         attachments,
+        frame_rate,
     })
 }
 
@@ -422,6 +463,7 @@ fn resolve_video(
         colour_space: video.colour_space,
         colour_transfer: video.colour_transfer,
         dv_profile: video.dv_profile,
+        frame_rate: video.frame_rate,
     };
     Ok((settings, codec_params))
 }
@@ -677,6 +719,28 @@ mod tests {
             "video track 1: avc needs an even width and height"
         );
         resolved("[[video]]\ncodec = \"avc\"\nwidth = 1918\nheight = 2");
+    }
+
+    #[test]
+    fn frame_rate_is_shared_by_video_tracks() {
+        assert_eq!(
+            resolved("[[subtitle]]\ncodec = \"srt\"").frame_rate,
+            FrameRate::NTSC_FILM
+        );
+        let file = resolved(
+            "[[video]]\ncodec = \"avc\"\nframe_rate = 25\n[[video]]\ncodec = \
+             \"avc\"\nframe_rate = \"50/2\"",
+        );
+        assert_eq!(file.frame_rate, FrameRate::new(25, 1).unwrap());
+        let err = error(
+            "[[video]]\ncodec = \"avc\"\n[[video]]\ncodec = \
+             \"avc\"\nframe_rate = 25",
+        );
+        assert_eq!(
+            err.to_string(),
+            "video track 2: frame rate 25 differs from video track 1's \
+             24000/1001; every video track must have the same frame rate"
+        );
     }
 
     #[test]

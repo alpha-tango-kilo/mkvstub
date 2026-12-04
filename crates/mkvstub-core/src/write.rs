@@ -61,8 +61,9 @@ enum Element {
 /// video needs two frames: VLC reports an error for a one-frame video.
 const DURATION: u64 = 2;
 
-/// The video frame rate: NTSC film, 24000/1001 (23.976 fps).
-const FRAME_RATE: (u64, u64) = (24_000, 1_001);
+/// Matroska's default `TimestampScale`, the length of a timestamp tick in
+/// nanoseconds: 1 ms.
+const DEFAULT_TIMESTAMP_SCALE: u64 = 1_000_000;
 
 /// Matroska `TrackType` values.
 const TRACK_TYPE_VIDEO: u64 = 1;
@@ -98,7 +99,7 @@ pub fn write(file: &File) -> Result<Vec<u8>, WriteError> {
             track,
             codec.codec_private(track),
             default_duration(track, &frames)
-                .map(|ticks| ticks * timestamp_scale()),
+                .map(|ticks| ticks * timestamp_scale(file)),
         ));
         let mut timestamp = 0;
         for frame in &frames {
@@ -181,8 +182,9 @@ fn ebml_header(file: &File) -> MatroskaSpec {
 
 /// The length of a timestamp tick in nanoseconds: one video frame, rounded
 /// to the nearest nanosecond.
-const fn timestamp_scale() -> u64 {
-    let (numerator, denominator) = FRAME_RATE;
+fn timestamp_scale(file: &File) -> u64 {
+    let numerator = u64::from(file.frame_rate.numerator());
+    let denominator = u64::from(file.frame_rate.denominator());
     (1_000_000_000 * denominator + numerator / 2) / numerator
 }
 
@@ -194,9 +196,10 @@ fn info(file: &File) -> Element {
     if let Some(title) = &file.title {
         info.push(Element::Tag(MatroskaSpec::Title(title.clone())));
     }
-    info.push(Element::Tag(
-        MatroskaSpec::TimestampScale(timestamp_scale()),
-    ));
+    let scale = timestamp_scale(file);
+    if scale != DEFAULT_TIMESTAMP_SCALE {
+        info.push(Element::Tag(MatroskaSpec::TimestampScale(scale)));
+    }
     // In ticks.
     info.push(Element::Float32(DURATION_ID, DURATION as f32));
     Element::Master(MatroskaSpec::Info, info)

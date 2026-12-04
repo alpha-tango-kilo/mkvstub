@@ -5,8 +5,11 @@
 //! not given, and values are not yet validated beyond their type. Defaults
 //! and validation are applied later, when the spec is resolved for writing.
 
+use std::{fmt, str::FromStr};
+
 use indexmap::IndexMap;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
+use thiserror::Error;
 
 use crate::{codec::Codec, defaults};
 
@@ -123,6 +126,9 @@ pub struct Video {
     /// The Dolby Vision profile, e.g. 8.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dv_profile: Option<u8>,
+    /// The frame rate. Defaults to 24000/1001 (23.976 fps).
+    #[serde(default, skip_serializing_if = "defaults::is_default")]
+    pub frame_rate: FrameRate,
 }
 
 /// An audio track.
@@ -270,6 +276,124 @@ impl ChannelLayout {
             8 => Self::SevenPointOne,
             _ => return None,
         })
+    }
+}
+
+/// A video frame rate, as an exact ratio of frames per second.
+///
+/// Written in specs as an integer (`25`) or a `"numerator/denominator"`
+/// string (`"24000/1001"` for 23.976 fps). Decimals aren't accepted: 23.976
+/// is not exactly the NTSC film rate.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct FrameRate {
+    numerator: u32,
+    denominator: u32,
+}
+
+/// A frame rate that isn't a positive whole number or ratio.
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
+#[error(
+    "invalid frame rate {0:?} (expected a positive integer or \
+     \"numerator/denominator\")"
+)]
+pub struct InvalidFrameRate(pub String);
+
+impl FrameRate {
+    /// NTSC film rate, 24000/1001 (23.976 fps). The default.
+    pub const NTSC_FILM: Self = Self {
+        numerator: 24_000,
+        denominator: 1_001,
+    };
+
+    /// A frame rate from a ratio, reduced to lowest terms.
+    pub fn new(numerator: u32, denominator: u32) -> Option<Self> {
+        if numerator == 0 || denominator == 0 {
+            return None;
+        }
+        let divisor = gcd(numerator, denominator);
+        Some(Self {
+            numerator: numerator / divisor,
+            denominator: denominator / divisor,
+        })
+    }
+
+    /// Frames per second, as the numerator of a ratio.
+    pub const fn numerator(self) -> u32 {
+        self.numerator
+    }
+
+    /// The denominator of the ratio.
+    pub const fn denominator(self) -> u32 {
+        self.denominator
+    }
+}
+
+/// The greatest common divisor, by Euclid's algorithm.
+const fn gcd(mut a: u32, mut b: u32) -> u32 {
+    while b != 0 {
+        (a, b) = (b, a % b);
+    }
+    a
+}
+
+impl Default for FrameRate {
+    fn default() -> Self {
+        Self::NTSC_FILM
+    }
+}
+
+impl fmt::Display for FrameRate {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.denominator {
+            1 => write!(f, "{}", self.numerator),
+            denominator => write!(f, "{}/{denominator}", self.numerator),
+        }
+    }
+}
+
+impl FromStr for FrameRate {
+    type Err = InvalidFrameRate;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let (numerator, denominator) = s.split_once('/').unwrap_or((s, "1"));
+        let parse = |part: &str| part.trim().parse::<u32>().ok();
+        parse(numerator)
+            .zip(parse(denominator))
+            .and_then(|(numerator, denominator)| {
+                Self::new(numerator, denominator)
+            })
+            .ok_or_else(|| InvalidFrameRate(s.to_owned()))
+    }
+}
+
+impl Serialize for FrameRate {
+    fn serialize<S: Serializer>(
+        &self,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        match self.denominator {
+            1 => serializer.serialize_u32(self.numerator),
+            _ => serializer.collect_str(self),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for FrameRate {
+    fn deserialize<D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Self, D::Error> {
+        /// An integer or a ratio string.
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Raw {
+            Integer(u32),
+            Text(String),
+        }
+        let text = match Raw::deserialize(deserializer)? {
+            Raw::Integer(integer) => integer.to_string(),
+            Raw::Text(text) => text,
+        };
+        text.parse().map_err(de::Error::custom)
     }
 }
 
@@ -511,6 +635,54 @@ mod tests {
             assert_eq!(value.as_str(), Some(layout.name()));
         }
         assert_eq!(ChannelLayout::Surround.name(), "3.0");
+    }
+
+    #[test]
+    fn frame_rates() {
+        let rate = |toml: &str| {
+            Spec::from_toml(&format!("[[video]]\ncodec = \"avc\"\n{toml}"))
+                .map(|spec| spec.video[0].frame_rate)
+        };
+        assert_eq!(rate("").unwrap(), FrameRate::NTSC_FILM);
+        assert_eq!(
+            rate("frame_rate = 25").unwrap(),
+            FrameRate::new(25, 1).unwrap()
+        );
+        assert_eq!(
+            rate("frame_rate = \"60000/1001\"").unwrap(),
+            FrameRate::new(60_000, 1_001).unwrap()
+        );
+        // Ratios are reduced, so equal rates compare equal.
+        assert_eq!(
+            rate("frame_rate = \"50/2\"").unwrap(),
+            FrameRate::new(25, 1).unwrap()
+        );
+        for invalid in [
+            "frame_rate = 23.976",
+            "frame_rate = 0",
+            "frame_rate = \"1/0\"",
+            "frame_rate = \"x\"",
+        ] {
+            assert!(rate(invalid).is_err(), "{invalid}");
+        }
+    }
+
+    #[test]
+    fn frame_rates_are_written_as_integers_or_ratios() {
+        let toml = |rate: &str| {
+            Spec::from_toml(&format!(
+                "[[video]]\ncodec = \"avc\"\nframe_rate = {rate}"
+            ))
+            .unwrap()
+            .to_toml()
+            .unwrap()
+        };
+        assert!(toml("25").contains("frame_rate = 25\n"));
+        assert!(
+            toml("\"30000/1001\"").contains("frame_rate = \"30000/1001\"\n")
+        );
+        // The default is left out.
+        assert!(!toml("\"24000/1001\"").contains("frame_rate"));
     }
 
     #[test]

@@ -1,12 +1,15 @@
-"""Behaviour of the Python builder. Only SRT is implemented so far, so
-files are built from SRT tracks."""
+"""Behaviour of the Python builder."""
 
 import re
+from fractions import Fraction
 from pathlib import Path
 
 import pytest
 
 from mkvstub import (
+    FPS_23_976,
+    FPS_29_97,
+    FPS_59_94,
     MkvBuilder,
     MkvstubError,
     Tag,
@@ -100,6 +103,29 @@ def test_tag_suffixes_and_explicit_form() -> None:
 def test_invalid_tag_suffix_raises() -> None:
     with pytest.raises(MkvstubError, match='invalid file tags: tag "FOO-jp"'):
         MkvBuilder(tags={"FOO-jp": "x"})
+
+
+@pytest.mark.parametrize(
+    ("rate", "toml"),
+    [
+        (25, "frame_rate = 25"),
+        (FPS_29_97, 'frame_rate = "30000/1001"'),
+        (Fraction(50, 2), "frame_rate = 25"),
+    ],
+)
+def test_frame_rates(rate: int | Fraction, toml: str) -> None:
+    assert toml in MkvBuilder().video(codec=codec.AVC, frame_rate=rate).to_toml()
+
+
+def test_default_frame_rate_is_left_out() -> None:
+    toml = MkvBuilder().video(codec=codec.AVC, frame_rate=FPS_23_976).to_toml()
+    assert "frame_rate" not in toml
+
+
+def test_video_tracks_share_a_frame_rate() -> None:
+    builder = MkvBuilder().video(codec=codec.AVC, frame_rate=FPS_59_94)
+    with pytest.raises(MkvstubError, match="video track 2: frame rate 25 differs"):
+        builder.video(codec=codec.AVC, frame_rate=25)
 
 
 def test_invalid_codec_parameter_raises() -> None:
