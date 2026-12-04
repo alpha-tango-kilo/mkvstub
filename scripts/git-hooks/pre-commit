@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Refuse commits that aren't formatted or have lint findings.
+set -euo pipefail
+exec just lint

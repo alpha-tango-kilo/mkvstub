@@ -1,0 +1,17 @@
+# Rust
+/target/
+
+# Python
+__pycache__/
+*.py[cod]
+/.venv/
+*.so
+/dist/
+.pytest_cache/
+.ruff_cache/
+
+# Downloaded test players (fetched by `just fetch-players`)
+/tools/
+
+# Local planning notes
+/CLAUDE-PLAN.md

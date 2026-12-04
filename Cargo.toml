@@ -1,0 +1,24 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/mkvstub-core",
+    "crates/mkvstub-py",
+    "crates/mkv2toml",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+
+[workspace.dependencies]
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+undocumented_unsafe_blocks = "deny"
+
+[workspace.lints.rustdoc]
+broken_intra_doc_links = "deny"

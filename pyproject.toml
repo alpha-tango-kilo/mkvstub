@@ -1,0 +1,44 @@
+[build-system]
+requires = ["maturin>=1.9,<2"]
+build-backend = "maturin"
+
+[project]
+name = "mkvstub"
+description = "Build minimal reproducer MKV files for tests"
+requires-python = ">=3.12"
+dynamic = ["version"]
+dependencies = []
+
+[dependency-groups]
+dev = ["maturin>=1.9,<2", "pytest>=8", "ruff", "ty"]
+
+[tool.maturin]
+manifest-path = "crates/mkvstub-py/Cargo.toml"
+python-source = "python"
+module-name = "mkvstub._core"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["players: runs generated files through mpv, VLC and ffmpeg (needs `just fetch-players`)"]
+
+[tool.ruff]
+target-version = "py312"
+src = ["python", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF", "PT", "PTH", "ANN"]
+
+[tool.ty.environment]
+python-version = "3.12"
+root = ["python"]
+
+[tool.ty.src]
+include = ["python", "tests"]
+
+[tool.ty.rules]
+# Negative typing tests rely on `ty: ignore` being *needed*.
+unused-ignore-comment = "error"
+
+[tool.uv]
+# uv only manages the dev tools; `maturin develop` builds and installs the extension.
+package = false
