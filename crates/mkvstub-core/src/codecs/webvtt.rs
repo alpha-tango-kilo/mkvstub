@@ -19,10 +19,11 @@ impl CodecImpl for WebVtt {
 
     /// A one-character cue lasting one millisecond. In Matroska a block
     /// holds only the cue's text.
-    fn frame(&self, _track: &Track) -> Frame {
-        Frame {
+    fn frames(&self, _track: &Track) -> Vec<Frame> {
+        vec![Frame {
             data: b".".to_vec(),
             duration_ms: 1,
-        }
+            keyframe: true,
+        }]
     }
 }

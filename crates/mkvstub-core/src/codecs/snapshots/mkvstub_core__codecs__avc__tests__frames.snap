@@ -1,0 +1,5 @@
+---
+source: crates/mkvstub-core/src/codecs/avc.rs
+expression: hex(&p.data)
+---
+00 00 00 06 01 9a 24 00 3f c3

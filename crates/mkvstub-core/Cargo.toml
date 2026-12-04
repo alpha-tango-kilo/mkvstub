@@ -6,7 +6,9 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
+bitstream-io.workspace = true
 indexmap.workspace = true
+mp4-atom.workspace = true
 oxilangtag.workspace = true
 rust_iso639.workspace = true
 serde.workspace = true

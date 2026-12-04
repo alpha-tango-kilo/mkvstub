@@ -12,7 +12,9 @@ edition = "2024"
 rust-version = "1.85"
 
 [workspace.dependencies]
+bitstream-io = "4.10"
 mkvstub-core = { path = "crates/mkvstub-core" }
+mp4-atom = "0.17"
 insta = "1.49"
 indexmap = { version = "2", features = ["serde"] }
 oxilangtag = "0.1"

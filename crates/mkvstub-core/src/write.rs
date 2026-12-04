@@ -81,10 +81,16 @@ pub fn write(file: &File) -> Result<Vec<u8>, WriteError> {
         let codec = codecs::implementation(track.codec)
             .ok_or(WriteError::NotImplemented(track.codec))?;
         entries.push(track_entry(track, codec.codec_private(track)));
-        let frame = codec.frame(track);
-        duration_ms = duration_ms.max(frame.duration_ms);
-        blocks.push(block(track, frame));
+        let mut timestamp = 0;
+        for frame in codec.frames(track) {
+            blocks.push((timestamp, block(track, &frame, timestamp)));
+            timestamp += frame.duration_ms;
+        }
+        duration_ms = duration_ms.max(timestamp);
     }
+    // Blocks in timestamp order, tracks in track order at each timestamp.
+    blocks.sort_by_key(|(timestamp, _)| *timestamp);
+    let blocks = blocks.into_iter().map(|(_, block)| block);
 
     let mut segment = vec![
         info(file, duration_ms),
@@ -226,24 +232,30 @@ fn track_entry(track: &Track, codec_private: Option<Vec<u8>>) -> Element {
     Element::Master(MatroskaSpec::TrackEntry, entry)
 }
 
-/// The track's single block, at the start of the cluster.
-fn block(track: &Track, frame: Frame) -> MatroskaSpec {
+/// A block holding one frame, at a timestamp relative to the cluster.
+fn block(track: &Track, frame: &Frame, timestamp: u64) -> MatroskaSpec {
     // Block header: track number (a 1-byte EBML integer for tracks below
-    // 127), a 16-bit relative timestamp of 0, then flags.
+    // 127), a signed 16-bit relative timestamp, then flags.
     let number = u8::try_from(track.number)
         .ok()
         .filter(|n| *n < 0x7F)
         .expect("fewer than 127 tracks");
-    let header = |flags: u8| [0x80 | number, 0, 0, flags];
+    let [high, low] = i16::try_from(timestamp)
+        .expect("stub frames end within 32 seconds")
+        .to_be_bytes();
+    let header = |flags: u8| [0x80 | number, high, low, flags];
     match track.params {
         // Subtitles need a duration, which only a BlockGroup can carry.
         Params::Subtitle => MatroskaSpec::BlockGroup(Master::Full(vec![
             MatroskaSpec::Block([&header(0)[..], &frame.data].concat()),
             MatroskaSpec::BlockDuration(frame.duration_ms),
         ])),
-        // A SimpleBlock flagged as a keyframe.
+        // A SimpleBlock, flagged as a keyframe when it is one.
         _ => {
-            MatroskaSpec::SimpleBlock([&header(0x80)[..], &frame.data].concat())
+            let flags = if frame.keyframe { 0x80 } else { 0 };
+            MatroskaSpec::SimpleBlock(
+                [&header(flags)[..], &frame.data].concat(),
+            )
         },
     }
 }

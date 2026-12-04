@@ -183,6 +183,14 @@ pub enum ResolveError {
         /// The track.
         track: TrackRef,
     },
+    /// An odd width or height for a codec that can't express one.
+    #[error("{track}: {codec} needs an even width and height")]
+    OddSize {
+        /// The track.
+        track: TrackRef,
+        /// The track's codec.
+        codec: Codec,
+    },
     /// A profile or level that isn't valid for the codec.
     #[error("{track}: invalid codec parameter")]
     Param {
@@ -389,6 +397,13 @@ fn resolve_video(
                 codec: video.codec,
             });
         }
+    }
+    // AVC crops a picture to its size in 2-pixel units for 4:2:0 video.
+    if video.codec == Codec::Avc && (width % 2 != 0 || height % 2 != 0) {
+        return Err(ResolveError::OddSize {
+            track,
+            codec: video.codec,
+        });
     }
     let codec_params = match video.codec {
         Codec::Avc => CodecParams::Avc {
@@ -652,6 +667,16 @@ mod tests {
         assert!(matches!(err, ResolveError::Param { .. }), "{err}");
         let err = error("[[video]]\ncodec = \"avc\"\nprofile = \"high10\"");
         assert!(matches!(err, ResolveError::Param { .. }), "{err}");
+    }
+
+    #[test]
+    fn avc_sizes_must_be_even() {
+        let err = error("[[video]]\ncodec = \"avc\"\nwidth = 1919");
+        assert_eq!(
+            err.to_string(),
+            "video track 1: avc needs an even width and height"
+        );
+        resolved("[[video]]\ncodec = \"avc\"\nwidth = 1918\nheight = 2");
     }
 
     #[test]

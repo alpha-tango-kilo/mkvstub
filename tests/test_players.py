@@ -47,6 +47,8 @@ class Track:
     forced: bool = False
     # Tags as ffprobe names them: ffmpeg adds the language unless it's und.
     ffprobe_tags: dict[str, str] = field(default_factory=dict)
+    # Other fields ffprobe reports for the stream, e.g. profile and size.
+    ffprobe_fields: dict[str, object] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -64,6 +66,65 @@ class Case:
 
 
 CASES = [
+    Case(
+        id="avc",
+        build=lambda: MkvBuilder().video(codec=codec.AVC),
+        tracks=[
+            Track(
+                "video",
+                "V_MPEG4/ISO/AVC",
+                "h264",
+                default=True,
+                ffprobe_fields={
+                    "profile": "High",
+                    "level": 40,
+                    "width": 1920,
+                    "height": 1080,
+                    "pix_fmt": "yuv420p",
+                },
+            )
+        ],
+    ),
+    Case(
+        id="avc-baseline-cropped",
+        build=lambda: MkvBuilder().video(
+            codec=codec.Avc(profile="baseline", level="3"), width=330, height=250
+        ),
+        tracks=[
+            Track(
+                "video",
+                "V_MPEG4/ISO/AVC",
+                "h264",
+                default=True,
+                ffprobe_fields={
+                    "profile": "Baseline",
+                    "level": 30,
+                    "width": 330,
+                    "height": 250,
+                },
+            )
+        ],
+    ),
+    Case(
+        id="avc-main",
+        build=lambda: MkvBuilder().video(
+            codec=codec.Avc(profile="main", level="5.1"), width=1280, height=720
+        ),
+        tracks=[
+            Track(
+                "video",
+                "V_MPEG4/ISO/AVC",
+                "h264",
+                default=True,
+                ffprobe_fields={
+                    "profile": "Main",
+                    "level": 51,
+                    "width": 1280,
+                    "height": 720,
+                },
+            )
+        ],
+    ),
     Case(
         id="srt",
         build=lambda: MkvBuilder().subtitle(codec=codec.SRT),
@@ -181,6 +242,9 @@ def test_ffprobe(case: Case, path: Path) -> None:
     assert len(streams) == len(case.tracks)
     for stream, track in zip(streams, case.tracks, strict=True):
         assert stream.get("codec_name") == track.ffprobe_codec
+        assert {
+            key: stream.get(key) for key in track.ffprobe_fields
+        } == track.ffprobe_fields
         tags = stream.get("tags", {})
         assert tags.get("language") in {track.language, track.bcp47}
         assert tags.get("title") == track.name

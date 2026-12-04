@@ -1,0 +1,5 @@
+---
+source: crates/mkvstub-core/src/codecs/avc.rs
+expression: hex(&Avc.codec_private(&track).unwrap())
+---
+01 42 10 0b ff e1 00 0a 67 42 10 0b da 05 42 1e 49 10 01 00 04 68 ce 38 80
