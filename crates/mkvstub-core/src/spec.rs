@@ -13,7 +13,7 @@ use crate::{codec::Codec, defaults};
 /// Tags, keyed by tag name, in the order given.
 ///
 /// A key holding a plain string uses the shorthand form: the key may start
-/// with a language prefix such as `ja-TITLE`. A key holding a table uses
+/// with a language suffix such as `TITLE-jpn`. A key holding a table uses
 /// the explicit form, where the key is the literal tag name.
 pub type Tags = IndexMap<String, TagValue>;
 
@@ -21,7 +21,7 @@ pub type Tags = IndexMap<String, TagValue>;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum TagValue {
-    /// `TITLE = "x"` or `"ja-TITLE" = "x"`.
+    /// `TITLE = "x"` or `"TITLE-jpn" = "x"`.
     Text(String),
     /// `"MY-TAG" = { value = "x", lang = "fr" }`.
     Explicit(ExplicitTag),
@@ -33,7 +33,7 @@ pub enum TagValue {
 pub struct ExplicitTag {
     /// The tag's text.
     pub value: String,
-    /// The tag's language. Defaults to English.
+    /// The tag's language. Defaults to `und`.
     #[serde(
         default = "defaults::tag_language",
         skip_serializing_if = "defaults::is_tag_language"
@@ -425,14 +425,14 @@ mod tests {
             r#"
             [tags]
             ZEBRA = "z"
-            "ja-TITLE" = "t"
+            "TITLE-jpn" = "t"
             "MY-TAG" = { value = "v", lang = "fr" }
             ALPHA = "a"
             "#,
         )
         .unwrap();
         let keys: Vec<_> = spec.tags.keys().map(String::as_str).collect();
-        assert_eq!(keys, ["ZEBRA", "ja-TITLE", "MY-TAG", "ALPHA"]);
+        assert_eq!(keys, ["ZEBRA", "TITLE-jpn", "MY-TAG", "ALPHA"]);
         assert_eq!(spec.tags["ZEBRA"], TagValue::Text("z".into()));
         assert_eq!(
             spec.tags["MY-TAG"],

@@ -14,14 +14,14 @@ pub(crate) fn is_track_language(lang: &str) -> bool {
     lang == "und"
 }
 
-/// The language of a tag that doesn't give one.
+/// The language of an explicit-form tag that doesn't give one.
 pub(crate) fn tag_language() -> String {
-    "eng".to_owned()
+    "und".to_owned()
 }
 
 /// Whether a tag language is the default.
 pub(crate) fn is_tag_language(lang: &str) -> bool {
-    lang == "eng"
+    lang == "und"
 }
 
 /// Video width in pixels.

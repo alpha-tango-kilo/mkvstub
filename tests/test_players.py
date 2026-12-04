@@ -70,7 +70,10 @@ CASES = [
     Case(
         id="srt-everything",
         build=lambda: (
-            MkvBuilder(name="Test file", tags={"ARTIST": "x", "ja-TITLE": "t"})
+            MkvBuilder(
+                name="Test file",
+                tags={"ARTIST-eng": "x", "TITLE-jpn": "t", "COMMENT": "c"},
+            )
             .subtitle(
                 codec=codec.SRT,
                 name="Dialogue",
@@ -91,11 +94,11 @@ CASES = [
                 name="Dialogue",
                 default=True,
                 forced=True,
-                ffprobe_tags={"BPS-eng": "0"},
+                ffprobe_tags={"BPS": "0"},
             )
         ],
         title="Test file",
-        ffprobe_tags={"ARTIST-eng": "x", "TITLE-jpn": "t"},
+        ffprobe_tags={"ARTIST-eng": "x", "TITLE-jpn": "t", "COMMENT": "c"},
         attachments=[("MyFont.ttf", "font/ttf")],
     ),
 ]

@@ -25,8 +25,8 @@ type ChannelLayout = Literal[
 
 @dataclass(frozen=True)
 class Tag:
-    """A tag in explicit form, for names containing `-`. The language
-    defaults to English."""
+    """A tag in explicit form, for names containing `-` and BCP-47
+    languages such as `pt-BR`. The language defaults to `und`."""
 
     value: str
     lang: str | None = None

@@ -332,7 +332,7 @@ mod tests {
         let bytes = build(
             r#"
             name = "Test file"
-            tags = { ENCODER = "x", "ja-TITLE" = "t" }
+            tags = { ARTIST = "x", "TITLE-jpn" = "t" }
             [[subtitle]]
             codec = "srt"
             name = "Dialogue"

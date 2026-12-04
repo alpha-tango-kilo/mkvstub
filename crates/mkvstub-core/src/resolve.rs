@@ -565,7 +565,7 @@ mod tests {
 
     #[test]
     fn tag_errors_say_where_they_are() {
-        let err = error("tags = { \"jp-X\" = \"y\" }");
+        let err = error("tags = { \"X-jp\" = \"y\" }");
         assert!(matches!(err, ResolveError::FileTags { .. }), "{err}");
         let err =
             error("[[subtitle]]\ncodec = \"srt\"\ntags = { \"-X\" = \"y\" }");

@@ -38,11 +38,6 @@ pub enum LanguageError {
 }
 
 impl Language {
-    /// English, the default language for tags.
-    pub const ENGLISH: Self = Self {
-        iso639_2: "eng",
-        bcp47: None,
-    };
     /// The undetermined language, `und`.
     pub const UNDETERMINED: Self = Self {
         iso639_2: "und",
@@ -163,7 +158,6 @@ mod tests {
     #[test]
     fn constants_match_parsing() {
         assert_eq!("und".parse::<Language>().unwrap(), Language::UNDETERMINED);
-        assert_eq!("en".parse::<Language>().unwrap(), Language::ENGLISH);
     }
 
     #[test]

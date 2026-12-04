@@ -89,16 +89,16 @@ def test_errors_raise_at_the_call_and_leave_the_builder_unchanged() -> None:
     assert builder.to_toml() == before
 
 
-def test_tag_prefixes_and_explicit_form() -> None:
-    builder = MkvBuilder(tags={"ja-TITLE": "t", "MY-TAG": Tag("v", lang="fr")})
+def test_tag_suffixes_and_explicit_form() -> None:
+    builder = MkvBuilder(tags={"TITLE-jpn": "t", "MY-TAG": Tag("v", lang="fr")})
     toml = builder.to_toml()
-    assert '[tags]\nja-TITLE = "t"' in toml
+    assert '[tags]\nTITLE-jpn = "t"' in toml
     assert '[tags.MY-TAG]\nvalue = "v"\nlang = "fr"' in toml
 
 
-def test_invalid_tag_prefix_raises() -> None:
-    with pytest.raises(MkvstubError, match='invalid file tags: tag "jp-FOO"'):
-        MkvBuilder(tags={"jp-FOO": "x"})
+def test_invalid_tag_suffix_raises() -> None:
+    with pytest.raises(MkvstubError, match='invalid file tags: tag "FOO-jp"'):
+        MkvBuilder(tags={"FOO-jp": "x"})
 
 
 def test_invalid_toml_raises() -> None:
