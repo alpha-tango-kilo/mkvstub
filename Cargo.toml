@@ -12,12 +12,14 @@ edition = "2024"
 rust-version = "1.85"
 
 [workspace.dependencies]
+insta = "1.49"
 indexmap = { version = "2", features = ["serde"] }
 oxilangtag = "0.1"
 rust_iso639 = "0.1"
 serde = { version = "1", features = ["derive"] }
 thiserror = "2"
 toml = { version = "1.2", features = ["preserve_order"] }
+webm-iterable = "0.7"
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

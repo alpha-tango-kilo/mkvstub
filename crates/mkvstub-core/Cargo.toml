@@ -12,6 +12,10 @@ rust_iso639.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 toml.workspace = true
+webm-iterable.workspace = true
+
+[dev-dependencies]
+insta.workspace = true
 
 [lints]
 workspace = true

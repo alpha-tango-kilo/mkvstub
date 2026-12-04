@@ -1,0 +1,376 @@
+//! Writing a resolved [`File`] as Matroska bytes.
+//!
+//! The layout is the smallest one every tested player accepts:
+//!
+//! - the EBML header;
+//! - `Info`, with a positive `Duration` (VLC needs one);
+//! - `Tracks`;
+//! - one `Cluster` holding a single block per track (ffmpeg, mpv and VLC all
+//!   need at least one cluster);
+//! - `Tags` and `Attachments`, when there are any.
+//!
+//! There's no `SeekHead` or `Cues`, and elements equal to their Matroska
+//! default are left out.
+
+use thiserror::Error;
+use webm_iterable::{
+    WebmWriter,
+    errors::TagWriterError,
+    matroska_spec::{Master, MatroskaSpec},
+};
+
+use crate::{
+    codec::Codec,
+    codecs::{self, Frame},
+    resolve::{Attachment, File, Params, Track},
+    tags::Tag,
+};
+
+/// The name written as both `MuxingApp` and `WritingApp`. It carries no
+/// version, so output doesn't change between releases.
+const APP: &str = "mkvstub";
+
+// webm-iterable always writes floats as 8 bytes, so the two float elements
+// mkvstub writes are encoded by hand as 4-byte floats instead, using their
+// Matroska element IDs.
+
+/// Element ID of `Segment/Info/Duration`: how long the segment lasts, as a
+/// float in `TimestampScale` units (milliseconds here).
+const DURATION_ID: u64 = 0x4489;
+
+/// Element ID of `Segment/Tracks/TrackEntry/Audio/SamplingFrequency`: an
+/// audio track's sample rate in Hz, as a float.
+const SAMPLING_FREQUENCY_ID: u64 = 0xB5;
+
+/// An element to write. Most are plain webm-iterable elements; 4-byte floats
+/// are written raw, so any master containing one is written piecewise.
+enum Element {
+    /// An element webm-iterable writes whole.
+    Tag(MatroskaSpec),
+    /// A float element written in 4 bytes.
+    Float32(u64, f32),
+    /// A master element, given by its variant, with children to write.
+    Master(fn(Master<MatroskaSpec>) -> MatroskaSpec, Vec<Element>),
+}
+
+/// Matroska `TrackType` values.
+const TRACK_TYPE_VIDEO: u64 = 1;
+const TRACK_TYPE_AUDIO: u64 = 2;
+const TRACK_TYPE_SUBTITLE: u64 = 17;
+
+/// A file that can't be written.
+#[derive(Debug, Error)]
+pub enum WriteError {
+    /// A supported codec mkvstub doesn't implement yet.
+    #[error("{0} is not implemented yet")]
+    NotImplemented(Codec),
+    /// The EBML writer failed.
+    #[error("failed to encode the file")]
+    Encode(#[from] TagWriterError),
+}
+
+/// Writes a resolved file as Matroska bytes.
+pub fn write(file: &File) -> Result<Vec<u8>, WriteError> {
+    let mut entries = Vec::with_capacity(file.tracks.len());
+    let mut blocks = Vec::with_capacity(file.tracks.len());
+    let mut duration_ms = 0;
+    for track in &file.tracks {
+        let codec = codecs::implementation(track.codec)
+            .ok_or(WriteError::NotImplemented(track.codec))?;
+        entries.push(track_entry(track, codec.codec_private(track)));
+        let frame = codec.frame(track);
+        duration_ms = duration_ms.max(frame.duration_ms);
+        blocks.push(block(track, frame));
+    }
+
+    let mut segment = vec![
+        info(file, duration_ms),
+        Element::Master(MatroskaSpec::Tracks, entries),
+        Element::Tag(MatroskaSpec::Cluster(Master::Full(
+            [MatroskaSpec::Timestamp(0)]
+                .into_iter()
+                .chain(blocks)
+                .collect(),
+        ))),
+    ];
+    if let Some(tags) = tags(file) {
+        segment.push(Element::Tag(tags));
+    }
+    if !file.attachments.is_empty() {
+        segment.push(Element::Tag(MatroskaSpec::Attachments(Master::Full(
+            file.attachments.iter().map(attached_file).collect(),
+        ))));
+    }
+
+    let mut out = Vec::new();
+    let mut writer = WebmWriter::new(&mut out);
+    writer.write(&ebml_header(file))?;
+    emit(&mut writer, Element::Master(MatroskaSpec::Segment, segment))?;
+    writer.flush()?;
+    drop(writer);
+    Ok(out)
+}
+
+/// Writes an element and its children.
+fn emit(
+    writer: &mut WebmWriter<&mut Vec<u8>>,
+    element: Element,
+) -> Result<(), TagWriterError> {
+    match element {
+        Element::Tag(tag) => writer.write(&tag),
+        Element::Float32(id, value) => {
+            writer.write_raw(id, &value.to_be_bytes())
+        },
+        Element::Master(variant, children) => {
+            writer.write(&variant(Master::Start))?;
+            for child in children {
+                emit(writer, child)?;
+            }
+            writer.write(&variant(Master::End))
+        },
+    }
+}
+
+/// The EBML header. Other header elements are left at their defaults.
+fn ebml_header(file: &File) -> MatroskaSpec {
+    // SimpleBlock needs version 2; BCP-47 languages need version 4.
+    let needs_v4 = file
+        .tracks
+        .iter()
+        .map(|track| &track.lang)
+        .chain(file.tags.iter().map(|tag| &tag.lang))
+        .chain(
+            file.tracks
+                .iter()
+                .flat_map(|t| t.tags.iter().map(|g| &g.lang)),
+        )
+        .any(|lang| lang.bcp47().is_some());
+    MatroskaSpec::Ebml(Master::Full(vec![
+        MatroskaSpec::DocType("matroska".into()),
+        MatroskaSpec::DocTypeVersion(if needs_v4 { 4 } else { 2 }),
+        MatroskaSpec::DocTypeReadVersion(2),
+    ]))
+}
+
+fn info(file: &File, duration_ms: u64) -> Element {
+    let mut info = vec![
+        Element::Tag(MatroskaSpec::MuxingApp(APP.into())),
+        Element::Tag(MatroskaSpec::WritingApp(APP.into())),
+    ];
+    if let Some(title) = &file.title {
+        info.push(Element::Tag(MatroskaSpec::Title(title.clone())));
+    }
+    // `TimestampScale` is left at its default of 1 ms, so the duration is in
+    // milliseconds.
+    info.push(Element::Float32(DURATION_ID, duration_ms as f32));
+    Element::Master(MatroskaSpec::Info, info)
+}
+
+fn track_entry(track: &Track, codec_private: Option<Vec<u8>>) -> Element {
+    let track_type = match track.params {
+        Params::Video(_) => TRACK_TYPE_VIDEO,
+        Params::Audio(_) => TRACK_TYPE_AUDIO,
+        Params::Subtitle => TRACK_TYPE_SUBTITLE,
+    };
+    let mut entry = vec![
+        MatroskaSpec::TrackNumber(track.number),
+        MatroskaSpec::TrackUID(track.number),
+        MatroskaSpec::TrackType(track_type),
+    ];
+    // Matroska defaults: FlagDefault 1, FlagForced 0, Language "eng".
+    if !track.default {
+        entry.push(MatroskaSpec::FlagDefault(0));
+    }
+    if track.forced {
+        entry.push(MatroskaSpec::FlagForced(1));
+    }
+    if let Some(name) = &track.name {
+        entry.push(MatroskaSpec::Name(name.clone()));
+    }
+    if track.lang.iso639_2() != "eng" {
+        entry.push(MatroskaSpec::Language(track.lang.iso639_2().into()));
+    }
+    if let Some(bcp47) = track.lang.bcp47() {
+        entry.push(MatroskaSpec::LanguageIETF(bcp47.into()));
+    }
+    entry.push(MatroskaSpec::CodecID(track.codec.codec_id().into()));
+    if let Some(private) = codec_private {
+        entry.push(MatroskaSpec::CodecPrivate(private));
+    }
+    let mut entry: Vec<_> = entry.into_iter().map(Element::Tag).collect();
+    match &track.params {
+        Params::Video(video) => {
+            entry.push(Element::Tag(MatroskaSpec::Video(Master::Full(vec![
+                MatroskaSpec::PixelWidth(video.width.into()),
+                MatroskaSpec::PixelHeight(video.height.into()),
+            ]))));
+        },
+        Params::Audio(audio) => {
+            entry.push(Element::Master(MatroskaSpec::Audio, vec![
+                Element::Float32(
+                    SAMPLING_FREQUENCY_ID,
+                    audio.sample_rate as f32,
+                ),
+                Element::Tag(MatroskaSpec::Channels(
+                    audio.layout.channels().into(),
+                )),
+            ]))
+        },
+        Params::Subtitle => {},
+    }
+    Element::Master(MatroskaSpec::TrackEntry, entry)
+}
+
+/// The track's single block, at the start of the cluster.
+fn block(track: &Track, frame: Frame) -> MatroskaSpec {
+    // Block header: track number (a 1-byte EBML integer for tracks below
+    // 127), a 16-bit relative timestamp of 0, then flags.
+    let number = u8::try_from(track.number)
+        .ok()
+        .filter(|n| *n < 0x7F)
+        .expect("fewer than 127 tracks");
+    let header = |flags: u8| [0x80 | number, 0, 0, flags];
+    match track.params {
+        // Subtitles need a duration, which only a BlockGroup can carry.
+        Params::Subtitle => MatroskaSpec::BlockGroup(Master::Full(vec![
+            MatroskaSpec::Block([&header(0)[..], &frame.data].concat()),
+            MatroskaSpec::BlockDuration(frame.duration_ms),
+        ])),
+        // A SimpleBlock flagged as a keyframe.
+        _ => {
+            MatroskaSpec::SimpleBlock([&header(0x80)[..], &frame.data].concat())
+        },
+    }
+}
+
+/// All tags: one `Tag` for the file, then one per track that has tags.
+fn tags(file: &File) -> Option<MatroskaSpec> {
+    let file_tag = (!file.tags.is_empty()).then(|| {
+        tag(MatroskaSpec::Targets(Master::Full(Vec::new())), &file.tags)
+    });
+    let track_tags = file
+        .tracks
+        .iter()
+        .filter(|track| !track.tags.is_empty())
+        .map(|track| {
+            let targets = MatroskaSpec::Targets(Master::Full(vec![
+                MatroskaSpec::TagTrackUID(track.number),
+            ]));
+            tag(targets, &track.tags)
+        });
+    let all: Vec<_> = file_tag.into_iter().chain(track_tags).collect();
+    (!all.is_empty()).then_some(MatroskaSpec::Tags(Master::Full(all)))
+}
+
+fn tag(targets: MatroskaSpec, tags: &[Tag]) -> MatroskaSpec {
+    let simple_tags = tags.iter().map(|tag| {
+        let mut simple = vec![MatroskaSpec::TagName(tag.name.clone())];
+        // Matroska's default tag language is "und".
+        if tag.lang.iso639_2() != "und" {
+            simple.push(MatroskaSpec::TagLanguage(tag.lang.iso639_2().into()));
+        }
+        if let Some(bcp47) = tag.lang.bcp47() {
+            simple.push(MatroskaSpec::TagLanguageIETF(bcp47.into()));
+        }
+        simple.push(MatroskaSpec::TagString(tag.value.clone()));
+        MatroskaSpec::SimpleTag(Master::Full(simple))
+    });
+    MatroskaSpec::Tag(Master::Full(
+        [targets].into_iter().chain(simple_tags).collect(),
+    ))
+}
+
+fn attached_file(attachment: &Attachment) -> MatroskaSpec {
+    MatroskaSpec::AttachedFile(Master::Full(vec![
+        MatroskaSpec::FileName(attachment.name.clone()),
+        MatroskaSpec::FileMimeType(attachment.content_type.clone()),
+        MatroskaSpec::FileData(Vec::new()),
+        MatroskaSpec::FileUID(attachment.uid),
+    ]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{resolve::resolve, spec::Spec};
+
+    fn build(toml: &str) -> Vec<u8> {
+        write(&resolve(&Spec::from_toml(toml).unwrap()).unwrap()).unwrap()
+    }
+
+    /// Hex dump, 16 bytes per line, for readable snapshots.
+    fn hex(bytes: &[u8]) -> String {
+        bytes
+            .chunks(16)
+            .map(|line| {
+                line.iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    #[test]
+    fn minimal_srt() {
+        let bytes = build("[[subtitle]]\ncodec = \"srt\"");
+        insta::assert_snapshot!(format!(
+            "{} bytes\n{}",
+            bytes.len(),
+            hex(&bytes)
+        ));
+    }
+
+    #[test]
+    fn srt_with_everything() {
+        let bytes = build(
+            r#"
+            name = "Test file"
+            tags = { ENCODER = "x", "ja-TITLE" = "t" }
+            [[subtitle]]
+            codec = "srt"
+            name = "Dialogue"
+            lang = "pt-BR"
+            forced = true
+            default = true
+            tags = { BPS = "0" }
+            [[attachment]]
+            name = "MyFont.ttf"
+            content_type = "font/ttf"
+            "#,
+        );
+        insta::assert_snapshot!(format!(
+            "{} bytes\n{}",
+            bytes.len(),
+            hex(&bytes)
+        ));
+    }
+
+    #[test]
+    fn float_ids_match_the_matroska_spec() {
+        use webm_iterable::matroska_spec::EbmlTag;
+        assert_eq!(MatroskaSpec::Duration(0.0).get_id(), DURATION_ID);
+        assert_eq!(
+            MatroskaSpec::SamplingFrequency(0.0).get_id(),
+            SAMPLING_FREQUENCY_ID
+        );
+    }
+
+    #[test]
+    fn output_is_deterministic() {
+        let toml = "tags = { A = \"b\" }\n[[subtitle]]\ncodec = \"srt\"";
+        assert_eq!(build(toml), build(toml));
+    }
+
+    #[test]
+    fn unimplemented_codecs_are_errors() {
+        let file =
+            resolve(&Spec::from_toml("[[audio]]\ncodec = \"aac\"").unwrap())
+                .unwrap();
+        assert!(matches!(
+            write(&file),
+            Err(WriteError::NotImplemented(Codec::Aac))
+        ));
+    }
+}
