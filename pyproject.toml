@@ -30,7 +30,7 @@ select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF", "PT", "PTH", "ANN"]
 
 [tool.ty.environment]
 python-version = "3.12"
-root = ["python"]
+root = ["python", "tests"]
 
 [tool.ty.src]
 include = ["python", "tests"]

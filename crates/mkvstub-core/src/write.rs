@@ -5,9 +5,11 @@
 //! - the EBML header;
 //! - `Info`, with a positive `Duration` (VLC needs one);
 //! - `Tracks`;
+//! - `Tags` and `Attachments`, when there are any. They come before the cluster
+//!   because, without a `SeekHead`, ffmpeg and mkvmerge only read what precedes
+//!   the first cluster;
 //! - one `Cluster` holding a single block per track (ffmpeg, mpv and VLC all
-//!   need at least one cluster);
-//! - `Tags` and `Attachments`, when there are any.
+//!   need at least one cluster).
 //!
 //! There's no `SeekHead` or `Cues`, and elements equal to their Matroska
 //! default are left out.
@@ -86,13 +88,9 @@ pub fn write(file: &File) -> Result<Vec<u8>, WriteError> {
     let mut segment = vec![
         info(file, duration_ms),
         Element::Master(MatroskaSpec::Tracks, entries),
-        Element::Tag(MatroskaSpec::Cluster(Master::Full(
-            [MatroskaSpec::Timestamp(0)]
-                .into_iter()
-                .chain(blocks)
-                .collect(),
-        ))),
     ];
+    // Tags and attachments come before the cluster: without a SeekHead,
+    // ffmpeg and mkvmerge don't look for elements after the first cluster.
     if let Some(tags) = tags(file) {
         segment.push(Element::Tag(tags));
     }
@@ -101,6 +99,12 @@ pub fn write(file: &File) -> Result<Vec<u8>, WriteError> {
             file.attachments.iter().map(attached_file).collect(),
         ))));
     }
+    segment.push(Element::Tag(MatroskaSpec::Cluster(Master::Full(
+        [MatroskaSpec::Timestamp(0)]
+            .into_iter()
+            .chain(blocks)
+            .collect(),
+    ))));
 
     let mut out = Vec::new();
     let mut writer = WebmWriter::new(&mut out);
@@ -284,7 +288,8 @@ fn attached_file(attachment: &Attachment) -> MatroskaSpec {
     MatroskaSpec::AttachedFile(Master::Full(vec![
         MatroskaSpec::FileName(attachment.name.clone()),
         MatroskaSpec::FileMimeType(attachment.content_type.clone()),
-        MatroskaSpec::FileData(Vec::new()),
+        // A single zero byte: ffmpeg and mkvmerge ignore empty attachments.
+        MatroskaSpec::FileData(vec![0]),
         MatroskaSpec::FileUID(attachment.uid),
     ]))
 }

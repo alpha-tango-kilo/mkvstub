@@ -1,0 +1,233 @@
+"""Runs generated files through the players and inspection tools, isolated
+from the user's own configuration.
+
+mpv and VLC are the pinned AppImages in `tools/` (`just fetch-players`), or
+the paths in `MKVSTUB_MPV` and `MKVSTUB_VLC`. ffmpeg, ffprobe, mkvmerge and
+mkvinfo come from `PATH`.
+"""
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+TOOLS = Path(__file__).resolve().parents[1] / "tools"
+MPV = Path(os.environ.get("MKVSTUB_MPV", TOOLS / "mpv" / "mpv.AppImage"))
+VLC = Path(os.environ.get("MKVSTUB_VLC", TOOLS / "vlc" / "vlc.AppImage"))
+TIMEOUT = 60
+
+# VLC log lines at warning or error level that don't indicate a problem with
+# the file. Everything else at those levels fails the test.
+VLC_ALLOWED = [
+    # There's no display or D-Bus session, so VLC's interfaces fail to load.
+    re.compile(r"main interface error: no suitable interface module"),
+    re.compile(
+        r'main libvlc error: interface "globalhotkeys,none" initialization failed'
+    ),
+    # The AppImage lacks some optional plugins' libraries (network access,
+    # avformat). None of them is used to play a local MKV.
+    re.compile(r"main libvlc warning: cannot load module"),
+    # mkvstub leaves out Cues to keep files small.
+    re.compile(r"mkv demux warning: no cues/empty cues found->seek won't be precise"),
+    # VLC's Matroska demuxer logs these at the end of every file, including
+    # files muxed by ffmpeg.
+    re.compile(r"mkv demux warning: EOF$"),
+    re.compile(r"mkv demux warning: cannot get block EOF\?$"),
+    # VLC probes avcodec for subtitles before choosing its own decoder.
+    re.compile(
+        r"avcodec decoder warning: refusing to decode non validated subtitle codec"
+    ),
+    # The dummy video output has nowhere to draw subtitles.
+    re.compile(r"main decoder warning: no vout found, dropping subpicture"),
+    re.compile(r"main decoder warning: can't get output subpicture"),
+]
+
+
+# ffmpeg and ffprobe lines about attachment streams. ffmpeg picks an
+# attachment's codec from its MIME type, doesn't recognise most of them
+# (including the IANA font types), and has no decoder for any; it reports each
+# of these, but they say nothing about the file. Each pattern's group is the
+# stream index, so only lines about actual attachment streams are skipped.
+FFMPEG_ATTACHMENT_NOISE = [
+    re.compile(r"Could not find codec parameters for stream (\d+) \(Attachment: "),
+    re.compile(r"Unsupported codec with id \d+ for input stream (\d+)$"),
+]
+
+# ffmpeg follows "Could not find codec parameters" with this hint.
+FFMPEG_PROBE_HINT = "Consider increasing the value for the 'analyzeduration'"
+
+
+@dataclass(frozen=True)
+class Run:
+    """The outcome of running a tool."""
+
+    returncode: int
+    output: list[str]
+    stdout: str
+
+
+def players_available() -> bool:
+    """Whether every tool the player tests need is present."""
+    return (
+        MPV.is_file()
+        and VLC.is_file()
+        and all(
+            shutil.which(tool) for tool in ("ffmpeg", "ffprobe", "mkvmerge", "mkvinfo")
+        )
+    )
+
+
+def _run(command: list[str], env: dict[str, str] | None = None) -> Run:
+    result = subprocess.run(
+        command, capture_output=True, text=True, timeout=TIMEOUT, env=env, check=False
+    )
+    output = [
+        line for line in (result.stdout + result.stderr).splitlines() if line.strip()
+    ]
+    return Run(result.returncode, output, result.stdout)
+
+
+def _isolated_env(home: Path) -> dict[str, str]:
+    """An environment with no display, no D-Bus session and a throwaway home,
+    so players never read or write the user's configuration."""
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if key not in {"DISPLAY", "WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS"}
+    }
+    return env | {
+        "HOME": str(home),
+        "XDG_CONFIG_HOME": str(home / "config"),
+        "XDG_CACHE_HOME": str(home / "cache"),
+        "XDG_DATA_HOME": str(home / "data"),
+        "XDG_STATE_HOME": str(home / "state"),
+    }
+
+
+def attachment_streams(info: dict[str, Any]) -> set[int]:
+    """The indices of attachment streams in ffprobe's metadata."""
+    return {s["index"] for s in info["streams"] if s["codec_type"] == "attachment"}
+
+
+def ffmpeg_problems(lines: list[str], attachments: set[int]) -> list[str]:
+    """ffmpeg or ffprobe output lines, without those about attachments."""
+    problems = []
+    after_attachment = False
+    for line in lines:
+        if after_attachment and FFMPEG_PROBE_HINT in line:
+            after_attachment = False
+            continue
+        matches = (pattern.search(line) for pattern in FFMPEG_ATTACHMENT_NOISE)
+        match = next((m for m in matches if m), None)
+        after_attachment = match is not None and int(match[1]) in attachments
+        if not after_attachment:
+            problems.append(line)
+    return problems
+
+
+def ffprobe(path: Path) -> tuple[list[str], dict[str, Any]]:
+    """ffprobe's warnings and its stream and format metadata."""
+    run = _run(
+        [
+            "ffprobe",
+            "-v",
+            "warning",
+            "-show_streams",
+            "-show_format",
+            "-of",
+            "json",
+            str(path),
+        ]
+    )
+    stdout_lines = set(run.stdout.splitlines())
+    warnings = [line for line in run.output if line not in stdout_lines]
+    return warnings, json.loads(run.stdout)
+
+
+def ffmpeg_decode(path: Path) -> Run:
+    """Decode every stream, failing on any bitstream error."""
+    return _run(
+        [
+            "ffmpeg",
+            "-v",
+            "warning",
+            "-nostdin",
+            "-err_detect",
+            "explode",
+            "-xerror",
+            "-i",
+            str(path),
+            "-map",
+            "0",
+            "-c:s",
+            "copy",
+            "-f",
+            "null",
+            "-",
+        ]
+    )
+
+
+def mkvmerge_identify(path: Path) -> dict[str, Any]:
+    """mkvmerge's identification JSON."""
+    return json.loads(_run(["mkvmerge", "-J", str(path)]).stdout)
+
+
+def mkvinfo(path: Path) -> Run:
+    """mkvinfo's verbose dump."""
+    return _run(["mkvinfo", "-v", str(path)])
+
+
+def mpv(path: Path, selection: list[str]) -> Run:
+    """Play with mpv, with no video or audio output, at warning level."""
+    with tempfile.TemporaryDirectory(prefix="mkvstub-mpv-") as home:
+        return _run(
+            [
+                str(MPV),
+                "--no-config",
+                "--vo=null",
+                "--ao=null",
+                "--no-msg-color",
+                "--msg-level=all=warn",
+                *selection,
+                str(path),
+            ],
+            env=_isolated_env(Path(home)),
+        )
+
+
+def vlc(path: Path) -> Run:
+    """Play with VLC, with dummy outputs, at debug level."""
+    with tempfile.TemporaryDirectory(prefix="mkvstub-vlc-") as home:
+        return _run(
+            [
+                str(VLC),
+                "--ignore-config",
+                "--no-one-instance",
+                "--no-one-instance-when-started-from-file",
+                "--intf=dummy",
+                "--vout=dummy",
+                "--aout=dummy",
+                "--no-dbus",
+                "--no-plugins-cache",
+                "--play-and-exit",
+                "--verbose=2",
+                str(path),
+            ],
+            env=_isolated_env(Path(home)),
+        )
+
+
+def vlc_problems(run: Run) -> list[str]:
+    """VLC warnings and errors not on the allowlist."""
+    return [
+        line
+        for line in run.output
+        if re.search(r" (warning|error): ", line)
+        and not any(allowed.search(line) for allowed in VLC_ALLOWED)
+    ]
