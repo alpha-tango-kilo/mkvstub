@@ -32,10 +32,10 @@ impl CodecImpl for VobSub {
     }
 
     /// One SPU packet lasting the whole file.
-    fn frames(&self, _track: &Track, duration: u64) -> Vec<Frame> {
+    fn frames(&self, _track: &Track, duration_ns: u64) -> Vec<Frame> {
         vec![Frame {
             data: spu(),
-            duration,
+            duration_ns,
             keyframe: true,
         }]
     }

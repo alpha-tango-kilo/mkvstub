@@ -23,7 +23,7 @@ const HEIGHT: u16 = 1080;
 
 impl CodecImpl for Pgs {
     /// One display set lasting the whole file.
-    fn frames(&self, _track: &Track, duration: u64) -> Vec<Frame> {
+    fn frames(&self, _track: &Track, duration_ns: u64) -> Vec<Frame> {
         let data = [
             segment(PRESENTATION_COMPOSITION, &presentation_composition()),
             segment(WINDOW, &window()),
@@ -34,7 +34,7 @@ impl CodecImpl for Pgs {
         .concat();
         vec![Frame {
             data,
-            duration,
+            duration_ns,
             keyframe: true,
         }]
     }
@@ -119,7 +119,7 @@ mod tests {
     fn display_set() {
         let toml = "[[video]]\ncodec = \"avc\"\n[[subtitle]]\ncodec = \"pgs\"";
         let file = resolve(&Spec::from_toml(toml).unwrap()).unwrap();
-        let frames = Pgs.frames(&file.tracks[1], 2);
+        let frames = Pgs.frames(&file.tracks[1], 83_416_666);
         let hex: Vec<_> =
             frames[0].data.iter().map(|b| format!("{b:02x}")).collect();
         insta::assert_snapshot!(hex.join(" "));

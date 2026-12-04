@@ -346,22 +346,27 @@ def test_ffprobe(case: Case, path: Path) -> None:
     assert len([f for f in frames if f["media_type"] == "subtitle"]) == len(subtitles)
 
 
-def test_tracks_last_as_long_as_the_file(case: Case, path: Path) -> None:
+def test_tracks_last_about_as_long_as_the_file(case: Case, path: Path) -> None:
+    """Every track ends within one of its own frames of the file's end, plus
+    a millisecond of timestamp rounding: tracks are whole frames, as in real
+    files, so audio may run a little past the video."""
     _, info = ffprobe(path)
-    # Every track's time base is one timestamp tick, so ends are compared as
-    # whole ticks; ffprobe's seconds are rounded to microseconds.
-    ends: dict[int, int] = {}
+    duration = float(info["format"]["duration"])
+    ends: dict[int, float] = {}
+    longest_frame: dict[int, float] = {}
     for packet in info["packets"]:
         # Tracks come first; attachments, after them, have no timing.
         index = packet["stream_index"]
         if index >= len(case.tracks):
             continue
-        ends[index] = max(ends.get(index, 0), packet["pts"] + packet["duration"])
+        length = float(packet["duration_time"])
+        ends[index] = max(ends.get(index, 0.0), float(packet["pts_time"]) + length)
+        longest_frame[index] = max(longest_frame.get(index, 0.0), length)
     assert sorted(ends) == list(range(len(case.tracks)))
-    assert len(set(ends.values())) == 1, f"tracks end at different ticks: {ends}"
-    numerator, denominator = map(int, info["streams"][0]["time_base"].split("/"))
-    end = next(iter(ends.values())) * numerator / denominator
-    assert end == pytest.approx(float(info["format"]["duration"]), abs=1e-6)
+    for index, end in ends.items():
+        assert abs(end - duration) <= longest_frame[index] + 0.001, (
+            f"track {index + 1} ends at {end}, the file at {duration}"
+        )
 
 
 def test_ffmpeg_decodes(case: Case, path: Path) -> None:

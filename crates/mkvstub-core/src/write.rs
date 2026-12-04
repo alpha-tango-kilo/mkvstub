@@ -38,7 +38,7 @@ const APP: &str = "mkvstub";
 // Matroska element IDs.
 
 /// Element ID of `Segment/Info/Duration`: how long the segment lasts, as a
-/// float in `TimestampScale` units (milliseconds here).
+/// float in `TimestampScale` units (milliseconds).
 const DURATION_ID: u64 = 0x4489;
 
 /// Element ID of `Segment/Tracks/TrackEntry/Audio/SamplingFrequency`: an
@@ -56,14 +56,14 @@ enum Element {
     Master(fn(Master<MatroskaSpec>) -> MatroskaSpec, Vec<Element>),
 }
 
-/// How long every track lasts, and so the whole file, in timestamp ticks.
-/// A tick is one video frame (`TimestampScale` is the frame duration), and
-/// video needs two frames: VLC reports an error for a one-frame video.
-const DURATION: u64 = 2;
+/// How many video frames long the file is. Video needs two frames: VLC
+/// reports an error for a one-frame video. Other tracks fill the same time
+/// with whole frames of their own, so they may end a little later.
+const VIDEO_FRAMES: u64 = 2;
 
-/// Matroska's default `TimestampScale`, the length of a timestamp tick in
-/// nanoseconds: 1 ms.
-const DEFAULT_TIMESTAMP_SCALE: u64 = 1_000_000;
+/// Nanoseconds per millisecond: timestamps use Matroska's default
+/// `TimestampScale`, 1 ms, as real-world files do.
+const NS_PER_MS: u64 = 1_000_000;
 
 /// Matroska `TrackType` values.
 const TRACK_TYPE_VIDEO: u64 = 1;
@@ -85,34 +85,35 @@ pub enum WriteError {
 pub fn write(file: &File) -> Result<Vec<u8>, WriteError> {
     let mut entries = Vec::with_capacity(file.tracks.len());
     let mut blocks = Vec::with_capacity(file.tracks.len());
+    // When the longest track ends.
+    let mut end_ns = 0;
     for track in &file.tracks {
         let codec = codecs::implementation(track.codec)
             .ok_or(WriteError::NotImplemented(track.codec))?;
-        let frames = codec.frames(track, DURATION);
-        debug_assert_eq!(
-            frames.iter().map(|frame| frame.duration).sum::<u64>(),
-            DURATION,
-            "{} frames fill the file",
-            track.codec
-        );
+        let frames =
+            codec.frames(track, VIDEO_FRAMES * frame_duration_ns(file));
         entries.push(track_entry(
             track,
             codec.codec_private(track),
-            default_duration(track, &frames)
-                .map(|ticks| ticks * timestamp_scale(file)),
+            default_duration(track, &frames),
         ));
-        let mut timestamp = 0;
+        // Timestamps are each frame's start, rounded to the millisecond.
+        let mut start_ns = 0;
         for frame in &frames {
+            let timestamp = to_ms(start_ns);
             blocks.push((timestamp, block(track, frame, timestamp)));
-            timestamp += frame.duration;
+            start_ns += frame.duration_ns;
         }
+        end_ns = end_ns.max(start_ns);
     }
     // Blocks in timestamp order, tracks in track order at each timestamp.
     blocks.sort_by_key(|(timestamp, _)| *timestamp);
     let blocks = blocks.into_iter().map(|(_, block)| block);
 
-    let mut segment =
-        vec![info(file), Element::Master(MatroskaSpec::Tracks, entries)];
+    let mut segment = vec![
+        info(file, end_ns),
+        Element::Master(MatroskaSpec::Tracks, entries),
+    ];
     // Tags and attachments come before the cluster: without a SeekHead,
     // ffmpeg and mkvmerge don't look for elements after the first cluster.
     if let Some(tags) = tags(file) {
@@ -180,15 +181,19 @@ fn ebml_header(file: &File) -> MatroskaSpec {
     ]))
 }
 
-/// The length of a timestamp tick in nanoseconds: one video frame, rounded
-/// to the nearest nanosecond.
-fn timestamp_scale(file: &File) -> u64 {
+/// One video frame, in nanoseconds, rounded.
+fn frame_duration_ns(file: &File) -> u64 {
     let numerator = u64::from(file.frame_rate.numerator());
     let denominator = u64::from(file.frame_rate.denominator());
     (1_000_000_000 * denominator + numerator / 2) / numerator
 }
 
-fn info(file: &File) -> Element {
+/// Nanoseconds to whole milliseconds, rounded.
+const fn to_ms(ns: u64) -> u64 {
+    (ns + NS_PER_MS / 2) / NS_PER_MS
+}
+
+fn info(file: &File, end_ns: u64) -> Element {
     let mut info = vec![
         Element::Tag(MatroskaSpec::MuxingApp(APP.into())),
         Element::Tag(MatroskaSpec::WritingApp(APP.into())),
@@ -196,16 +201,15 @@ fn info(file: &File) -> Element {
     if let Some(title) = &file.title {
         info.push(Element::Tag(MatroskaSpec::Title(title.clone())));
     }
-    let scale = timestamp_scale(file);
-    if scale != DEFAULT_TIMESTAMP_SCALE {
-        info.push(Element::Tag(MatroskaSpec::TimestampScale(scale)));
-    }
-    // In ticks.
-    info.push(Element::Float32(DURATION_ID, DURATION as f32));
+    // In milliseconds, as a float, so it isn't rounded.
+    info.push(Element::Float32(
+        DURATION_ID,
+        end_ns as f32 / NS_PER_MS as f32,
+    ));
     Element::Master(MatroskaSpec::Info, info)
 }
 
-/// The `DefaultDuration` for a track's frames, in ticks. Video and
+/// The `DefaultDuration` for a track's frames, in nanoseconds. Video and
 /// audio blocks are SimpleBlocks, which can't carry a duration, so without
 /// this their last frame would have no length. Subtitles carry theirs in a
 /// BlockGroup instead.
@@ -213,9 +217,9 @@ fn default_duration(track: &Track, frames: &[Frame]) -> Option<u64> {
     if matches!(track.params, Params::Subtitle) {
         return None;
     }
-    let duration = frames[0].duration;
+    let duration = frames[0].duration_ns;
     debug_assert!(
-        frames.iter().all(|frame| frame.duration == duration),
+        frames.iter().all(|frame| frame.duration_ns == duration),
         "{} frames share one duration",
         track.codec
     );
@@ -293,14 +297,14 @@ fn block(track: &Track, frame: &Frame, timestamp: u64) -> MatroskaSpec {
         .filter(|n| *n < 0x7F)
         .expect("fewer than 127 tracks");
     let [high, low] = i16::try_from(timestamp)
-        .expect("stub frames end within 32767 ticks")
+        .expect("stub frames start within 32 seconds")
         .to_be_bytes();
     let header = |flags: u8| [0x80 | number, high, low, flags];
     match track.params {
         // Subtitles need a duration, which only a BlockGroup can carry.
         Params::Subtitle => MatroskaSpec::BlockGroup(Master::Full(vec![
             MatroskaSpec::Block([&header(0)[..], &frame.data].concat()),
-            MatroskaSpec::BlockDuration(frame.duration),
+            MatroskaSpec::BlockDuration(to_ms(frame.duration_ns)),
         ])),
         // A SimpleBlock, flagged as a keyframe when it is one.
         _ => {

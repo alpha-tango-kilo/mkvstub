@@ -76,19 +76,19 @@ impl CodecImpl for Avc {
         Some(record.split_off(8))
     }
 
-    /// The IDR and P frames, each lasting half the duration.
-    fn frames(&self, track: &Track, duration: u64) -> Vec<Frame> {
+    /// The IDR and P frames, each lasting half the duration: one frame at
+    /// the track's frame rate.
+    fn frames(&self, track: &Track, duration_ns: u64) -> Vec<Frame> {
         let (video, ..) = settings(track);
-        debug_assert!(duration % 2 == 0, "two frames of equal length");
         vec![
             Frame {
                 data: length_prefixed(idr_slice(video)),
-                duration: duration / 2,
+                duration_ns: duration_ns / 2,
                 keyframe: true,
             },
             Frame {
                 data: length_prefixed(skipped_p_slice(video)),
-                duration: duration / 2,
+                duration_ns: duration_ns / 2,
                 keyframe: false,
             },
         ]
@@ -328,12 +328,13 @@ mod tests {
 
     #[test]
     fn frames() {
-        let frames = Avc.frames(&track("[[video]]\ncodec = \"avc\""), 2);
+        let frames =
+            Avc.frames(&track("[[video]]\ncodec = \"avc\""), 83_416_666);
         let [idr, p] = &frames[..] else {
             panic!("expected two frames");
         };
         assert!(idr.keyframe && !p.keyframe);
-        assert_eq!((idr.duration, p.duration), (1, 1));
+        assert_eq!((idr.duration_ns, p.duration_ns), (41_708_333, 41_708_333));
         // The IDR frame is 120x68 macroblocks of one byte each, plus the
         // length prefix, the NAL header, a 2-byte slice header and the
         // trailing byte.

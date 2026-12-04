@@ -13,10 +13,10 @@ const CUE: &str = include_str!("../../assets/subtitles/cue.srt");
 
 impl CodecImpl for Srt {
     /// One cue lasting the whole file.
-    fn frames(&self, _track: &Track, duration: u64) -> Vec<Frame> {
+    fn frames(&self, _track: &Track, duration_ns: u64) -> Vec<Frame> {
         vec![Frame {
             data: CUE.as_bytes().to_vec(),
-            duration,
+            duration_ns,
             keyframe: true,
         }]
     }

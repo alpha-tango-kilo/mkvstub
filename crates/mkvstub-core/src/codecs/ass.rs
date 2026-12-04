@@ -26,10 +26,10 @@ impl CodecImpl for Ass {
     }
 
     /// One event lasting the whole file.
-    fn frames(&self, _track: &Track, duration: u64) -> Vec<Frame> {
+    fn frames(&self, _track: &Track, duration_ns: u64) -> Vec<Frame> {
         vec![Frame {
             data: EVENT.as_bytes().to_vec(),
-            duration,
+            duration_ns,
             keyframe: true,
         }]
     }
