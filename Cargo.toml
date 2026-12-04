@@ -12,9 +12,12 @@ edition = "2024"
 rust-version = "1.85"
 
 [workspace.dependencies]
+mkvstub-core = { path = "crates/mkvstub-core" }
 insta = "1.49"
 indexmap = { version = "2", features = ["serde"] }
 oxilangtag = "0.1"
+pyo3 = "0.30"
+pythonize = "0.30"
 rust_iso639 = "0.1"
 serde = { version = "1", features = ["derive"] }
 thiserror = "2"

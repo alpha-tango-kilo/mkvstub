@@ -1,0 +1,203 @@
+"""The typed builder. It assembles a spec dict, the same shape as a TOML spec,
+and hands it to the native core, which owns all defaults and validation.
+"""
+
+import copy
+import os
+import tempfile as _tempfile
+from collections.abc import Generator, Mapping
+from contextlib import contextmanager
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Literal, Self
+
+from mkvstub import _core
+from mkvstub.codec import AudioCodec, SubtitleCodec, VideoCodec
+
+type ColourSpace = Literal["yuv", "rgb", "bt709", "bt601", "bt2020nc", "bt2020c"]
+type ColourTransfer = Literal[
+    "bt709", "bt601", "linear", "srgb", "bt2020-10", "bt2020-12", "pq", "hlg"
+]
+type ChannelLayout = Literal[
+    "1.0", "2.0", "2.1", "3.0", "4.0", "5.0", "5.1", "6.1", "7.1"
+]
+
+
+@dataclass(frozen=True)
+class Tag:
+    """A tag in explicit form, for names containing `-`. The language
+    defaults to English."""
+
+    value: str
+    lang: str | None = None
+
+
+type Tags = Mapping[str, str | Tag]
+
+
+class MkvBuilder:
+    """Builds a minimal MKV file.
+
+    Tracks are numbered video first, then audio, then subtitles, whatever
+    order the methods are called in. Each method validates immediately, so
+    a bad value raises at the call that gave it.
+    """
+
+    def __init__(self, *, name: str | None = None, tags: Tags | None = None) -> None:
+        """Start a file, optionally with a title and file-level tags."""
+        self._spec: dict[str, Any] = _fields(name=name, tags=_tags(tags))
+        _core.validate(self._spec)
+
+    @classmethod
+    def from_toml(cls, text: str) -> Self:
+        """A builder holding the spec in a TOML string."""
+        builder = cls()
+        builder._spec = _core.from_toml(text)
+        return builder
+
+    @classmethod
+    def from_file(cls, path: str | os.PathLike[str]) -> Self:
+        """A builder holding the spec in a TOML file."""
+        return cls.from_toml(Path(path).read_text(encoding="utf-8"))
+
+    def video(
+        self,
+        *,
+        codec: VideoCodec,
+        name: str | None = None,
+        lang: str | None = None,
+        default: bool | None = None,
+        forced: bool | None = None,
+        tags: Tags | None = None,
+        width: int | None = None,
+        height: int | None = None,
+        colour_space: ColourSpace | None = None,
+        colour_transfer: ColourTransfer | None = None,
+        dv_profile: int | None = None,
+    ) -> Self:
+        """Add a video track.
+
+        Defaults: language `und`; default flag set for the first video track
+        only; not forced; 1920x1080; colour space `yuv`.
+        """
+        return self._add(
+            "video",
+            codec._spec_fields()
+            | _fields(
+                name=name,
+                lang=lang,
+                default=default,
+                forced=forced,
+                tags=_tags(tags),
+                width=width,
+                height=height,
+                colour_space=colour_space,
+                colour_transfer=colour_transfer,
+                dv_profile=dv_profile,
+            ),
+        )
+
+    def audio(
+        self,
+        *,
+        codec: AudioCodec,
+        name: str | None = None,
+        lang: str | None = None,
+        default: bool | None = None,
+        forced: bool | None = None,
+        tags: Tags | None = None,
+        channels: int | None = None,
+        channel_layout: ChannelLayout | None = None,
+    ) -> Self:
+        """Add an audio track.
+
+        Defaults: language `und`; not default; not forced; 2 channels, or as
+        many as `channel_layout` has; the usual layout for the channel count.
+        """
+        return self._add(
+            "audio",
+            codec._spec_fields()
+            | _fields(
+                name=name,
+                lang=lang,
+                default=default,
+                forced=forced,
+                tags=_tags(tags),
+                channels=channels,
+                channel_layout=channel_layout,
+            ),
+        )
+
+    def subtitle(
+        self,
+        *,
+        codec: SubtitleCodec,
+        name: str | None = None,
+        lang: str | None = None,
+        default: bool | None = None,
+        forced: bool | None = None,
+        tags: Tags | None = None,
+    ) -> Self:
+        """Add a subtitle track.
+
+        Defaults: language `und`; not default; not forced.
+        """
+        return self._add(
+            "subtitle",
+            codec._spec_fields()
+            | _fields(
+                name=name, lang=lang, default=default, forced=forced, tags=_tags(tags)
+            ),
+        )
+
+    def attachment(self, *, name: str, content_type: str) -> Self:
+        """Add an attached file. Its content is a stub."""
+        return self._add("attachment", {"name": name, "content_type": content_type})
+
+    def build(self) -> bytes:
+        """The MKV file's bytes."""
+        return _core.build(self._spec)
+
+    def to_toml(self) -> str:
+        """The spec as TOML."""
+        return _core.to_toml(self._spec)
+
+    @contextmanager
+    def tempfile(self) -> Generator[Path]:
+        """Write the file to a temporary path, deleted on exit."""
+        with write_tempfile(self.build()) as path:
+            yield path
+
+    def _add(self, kind: str, fields: dict[str, object]) -> Self:
+        """Append an entry, keeping the builder unchanged if it's invalid."""
+        spec = copy.deepcopy(self._spec)
+        spec.setdefault(kind, []).append(fields)
+        _core.validate(spec)
+        self._spec = spec
+        return self
+
+
+@contextmanager
+def write_tempfile(data: bytes) -> Generator[Path]:
+    """Write bytes to a temporary `.mkv` file, deleted on exit."""
+    with _tempfile.TemporaryDirectory(prefix="mkvstub-") as directory:
+        path = Path(directory) / "stub.mkv"
+        path.write_bytes(data)
+        yield path
+
+
+def _fields(**fields: object) -> dict[str, object]:
+    """The fields that were given: `None` means use the default."""
+    return {key: value for key, value in fields.items() if value is not None}
+
+
+def _tags(tags: Tags | None) -> dict[str, object] | None:
+    """Tags as spec values: plain strings or explicit-form tables."""
+    if tags is None:
+        return None
+    return {
+        key: value
+        if isinstance(value, str)
+        else _fields(value=value.value, lang=value.lang)
+        for key, value in tags.items()
+    }

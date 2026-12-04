@@ -10,6 +10,9 @@ name = "_core"
 crate-type = ["cdylib"]
 
 [dependencies]
+mkvstub-core.workspace = true
+pyo3 = { workspace = true, features = ["extension-module", "abi3-py312"] }
+pythonize.workspace = true
 
 [lints]
 workspace = true
