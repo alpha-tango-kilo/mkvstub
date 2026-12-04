@@ -201,10 +201,13 @@ pub struct Attachment {
     pub content_type: String,
 }
 
-/// An audio channel layout, named by its speaker counts.
+/// An audio channel layout, named by its speaker counts: full-range
+/// channels, then LFE channels.
 ///
-/// Each is the ffmpeg channel layout of the same name: `4.0`, for example,
-/// is left, right, centre and back centre.
+/// The name says how many speakers, not where they are: each codec uses its
+/// own arrangement. `5.1` is back surrounds in Opus but side surrounds in
+/// FLAC (ffmpeg's `5.1` and `5.1(side)`), and `4.0` is quad in Opus but
+/// left, right, centre and back centre in AAC.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ChannelLayout {
     /// Mono.
@@ -216,22 +219,22 @@ pub enum ChannelLayout {
     /// Stereo plus LFE.
     #[serde(rename = "2.1")]
     Stereo1,
-    /// Left, right and centre.
+    /// Three full-range channels.
     #[serde(rename = "3.0")]
     Surround,
-    /// Left, right, centre and back centre.
+    /// Four full-range channels.
     #[serde(rename = "4.0")]
     Quad,
-    /// 5.0.
+    /// Five full-range channels.
     #[serde(rename = "5.0")]
     Five,
-    /// 5.1.
+    /// Five full-range channels plus LFE.
     #[serde(rename = "5.1")]
     FivePointOne,
-    /// 6.1.
+    /// Six full-range channels plus LFE.
     #[serde(rename = "6.1")]
     SixPointOne,
-    /// 7.1.
+    /// Seven full-range channels plus LFE.
     #[serde(rename = "7.1")]
     SevenPointOne,
 }

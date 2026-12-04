@@ -20,13 +20,13 @@ const SAMPLE_RATE: u32 = 48_000;
 /// A packet's length: 20 ms, the usual Opus frame.
 const PACKET_NS: u64 = 20_000_000;
 
-/// The layouts Opus's channel mapping families define (RFC 7845 5.1.1),
-/// as ffmpeg names them. Four channels is quad (no centre), which isn't
-/// ffmpeg's `4.0`, and there's no 3-channel layout with an LFE.
-const LAYOUTS: [ChannelLayout; 7] = [
+/// The layouts Opus's channel mapping families define (RFC 7845 5.1.1).
+/// Three channels has no LFE, so there's no `2.1`.
+const LAYOUTS: [ChannelLayout; 8] = [
     ChannelLayout::Mono,
     ChannelLayout::Stereo,
     ChannelLayout::Surround,
+    ChannelLayout::Quad,
     ChannelLayout::Five,
     ChannelLayout::FivePointOne,
     ChannelLayout::SixPointOne,
@@ -52,13 +52,12 @@ const fn mapping(layout: ChannelLayout) -> Mapping {
         ChannelLayout::Mono => (0, 1, 0, &[]),
         ChannelLayout::Stereo => (0, 1, 1, &[]),
         ChannelLayout::Surround => (1, 2, 1, &[0, 2, 1]),
+        ChannelLayout::Quad => (1, 2, 2, &[0, 1, 2, 3]),
         ChannelLayout::Five => (1, 3, 2, &[0, 4, 1, 2, 3]),
         ChannelLayout::FivePointOne => (1, 4, 2, &[0, 4, 1, 2, 3, 5]),
         ChannelLayout::SixPointOne => (1, 4, 3, &[0, 4, 1, 2, 3, 5, 6]),
         ChannelLayout::SevenPointOne => (1, 5, 3, &[0, 6, 1, 2, 3, 4, 5, 7]),
-        ChannelLayout::Stereo1 | ChannelLayout::Quad => {
-            panic!("not an Opus layout")
-        },
+        ChannelLayout::Stereo1 => panic!("not an Opus layout"),
     };
     Mapping {
         family,
@@ -79,7 +78,11 @@ impl CodecImpl for Opus {
         &LAYOUTS
     }
 
-    fn codec_private(&self, track: &Track) -> Option<Vec<u8>> {
+    fn codec_private(
+        &self,
+        track: &Track,
+        _duration_ns: u64,
+    ) -> Option<Vec<u8>> {
         let layout = layout(track);
         let mapping = mapping(layout);
         let mut head = [
@@ -156,14 +159,18 @@ mod tests {
     #[test]
     fn stereo() {
         let track = track("2.0");
-        insta::assert_snapshot!(hex(&Opus.codec_private(&track).unwrap()));
+        insta::assert_snapshot!(hex(&Opus
+            .codec_private(&track, 83_416_666)
+            .unwrap()));
         assert_eq!(Opus.frames(&track, 83_416_666)[0].data, [toc(true)]);
     }
 
     #[test]
     fn five_point_one() {
         let track = track("5.1");
-        insta::assert_snapshot!(hex(&Opus.codec_private(&track).unwrap()));
+        insta::assert_snapshot!(hex(&Opus
+            .codec_private(&track, 83_416_666)
+            .unwrap()));
         // Two stereo streams, then two mono ones; all but the last carry a
         // zero length.
         assert_eq!(Opus.frames(&track, 83_416_666)[0].data, [

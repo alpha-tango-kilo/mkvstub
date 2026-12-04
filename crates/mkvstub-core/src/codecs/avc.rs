@@ -50,7 +50,11 @@ const MB_TYPE_I16X16_DC_NO_RESIDUAL: u32 = 3;
 const MACROBLOCK: u8 = 0b0010_0111;
 
 impl CodecImpl for Avc {
-    fn codec_private(&self, track: &Track) -> Option<Vec<u8>> {
+    fn codec_private(
+        &self,
+        track: &Track,
+        _duration_ns: u64,
+    ) -> Option<Vec<u8>> {
         let (video, profile, level) = settings(track);
         let (level_idc, constraint_set3) = level_idc(profile, level);
         let constraints = u8::from(constraint_set3) << 4;
@@ -314,7 +318,9 @@ mod tests {
     #[test]
     fn codec_private_default() {
         let track = track("[[video]]\ncodec = \"avc\"");
-        insta::assert_snapshot!(hex(&Avc.codec_private(&track).unwrap()));
+        insta::assert_snapshot!(hex(&Avc
+            .codec_private(&track, 83_416_666)
+            .unwrap()));
     }
 
     #[test]
@@ -323,7 +329,9 @@ mod tests {
             "[[video]]\ncodec = \"avc\"\nprofile = \"baseline\"\nlevel = \
              \"1b\"\nwidth = 330\nheight = 250",
         );
-        insta::assert_snapshot!(hex(&Avc.codec_private(&track).unwrap()));
+        insta::assert_snapshot!(hex(&Avc
+            .codec_private(&track, 83_416_666)
+            .unwrap()));
     }
 
     #[test]

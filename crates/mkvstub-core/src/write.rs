@@ -90,11 +90,11 @@ pub fn write(file: &File) -> Result<Vec<u8>, WriteError> {
     for track in &file.tracks {
         let codec = codecs::implementation(track.codec)
             .ok_or(WriteError::NotImplemented(track.codec))?;
-        let frames =
-            codec.frames(track, VIDEO_FRAMES * frame_duration_ns(file));
+        let duration_ns = VIDEO_FRAMES * frame_duration_ns(file);
+        let frames = codec.frames(track, duration_ns);
         entries.push(track_entry(
             track,
-            codec.codec_private(track),
+            codec.codec_private(track, duration_ns),
             default_duration(track, &frames),
         ));
         // Timestamps are each frame's start, rounded to the millisecond.

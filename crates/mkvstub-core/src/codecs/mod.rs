@@ -4,6 +4,7 @@
 mod ass;
 mod avc;
 mod bits;
+mod flac;
 mod opus;
 mod pgs;
 mod srt;
@@ -32,8 +33,13 @@ pub(crate) trait CodecImpl {
         &ChannelLayout::ALL
     }
 
-    /// The `CodecPrivate` data, if the codec needs any.
-    fn codec_private(&self, _track: &Track) -> Option<Vec<u8>> {
+    /// The `CodecPrivate` data, if the codec needs any. `duration_ns` is the
+    /// file's length, as given to [`frames`](Self::frames).
+    fn codec_private(
+        &self,
+        _track: &Track,
+        _duration_ns: u64,
+    ) -> Option<Vec<u8>> {
         None
     }
 
@@ -49,6 +55,7 @@ pub(crate) fn implementation(codec: Codec) -> Option<&'static dyn CodecImpl> {
     match codec {
         Codec::Ass => Some(&ass::Ass),
         Codec::Avc => Some(&avc::Avc),
+        Codec::Flac => Some(&flac::Flac),
         Codec::Opus => Some(&opus::Opus),
         Codec::Pgs => Some(&pgs::Pgs),
         Codec::Srt => Some(&srt::Srt),

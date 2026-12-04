@@ -9,6 +9,7 @@ from typing import Any, Literal
 import pytest
 
 from mkvstub import FPS_59_94, MkvBuilder, codec
+from mkvstub.builder import ChannelLayout
 from players import (
     FFMPEG_UNRECOGNISED_CODEC_IDS,
     attachment_streams,
@@ -75,7 +76,67 @@ def video() -> MkvBuilder:
 # How that video track reads back.
 VIDEO = Track("video", "V_MPEG4/ISO/AVC", "h264", default=True)
 
+
+def audio_cases(
+    spec_codec: codec.AudioCodec,
+    codec_id: str,
+    ffprobe_codec: str,
+    layouts: dict[ChannelLayout, str],
+) -> list[Case]:
+    """A case per channel layout, with the name ffmpeg reports for it. Layout
+    names count speakers, and codecs place them differently, so ffmpeg's
+    name for the same layout can differ by codec, e.g. `5.1(side)`."""
+    return [
+        Case(
+            id=f"{spec_codec.spec_name}-{layout}",
+            build=lambda layout=layout: video().audio(
+                codec=spec_codec, channel_layout=layout
+            ),
+            tracks=[
+                VIDEO,
+                Track(
+                    "audio",
+                    codec_id,
+                    ffprobe_codec,
+                    ffprobe_fields={"channel_layout": ffmpeg_layout},
+                ),
+            ],
+        )
+        for layout, ffmpeg_layout in layouts.items()
+    ]
+
+
 CASES = [
+    *audio_cases(
+        codec.OPUS,
+        "A_OPUS",
+        "opus",
+        {
+            "1.0": "mono",
+            "2.0": "stereo",
+            "3.0": "3.0",
+            "4.0": "quad",
+            "5.0": "5.0",
+            "5.1": "5.1",
+            "6.1": "6.1",
+            "7.1": "7.1",
+        },
+    ),
+    *audio_cases(
+        codec.FLAC,
+        "A_FLAC",
+        "flac",
+        {
+            "1.0": "mono",
+            "2.0": "stereo",
+            "3.0": "3.0",
+            "4.0": "quad",
+            "5.0": "5.0(side)",
+            "5.1": "5.1(side)",
+            "6.1": "6.1",
+            "7.1": "7.1",
+        },
+    ),
     Case(
         id="avc",
         build=lambda: MkvBuilder().video(codec=codec.AVC),
@@ -179,87 +240,6 @@ CASES = [
         id="srt",
         build=lambda: video().subtitle(codec=codec.SRT),
         tracks=[VIDEO, Track("subtitle", "S_TEXT/UTF8", "subrip")],
-    ),
-    Case(
-        id="opus-mono",
-        build=lambda: video().audio(codec=codec.OPUS, channels=1),
-        tracks=[
-            VIDEO,
-            Track("audio", "A_OPUS", "opus", ffprobe_fields={"channels": 1}),
-        ],
-    ),
-    Case(
-        id="opus-stereo",
-        build=lambda: video().audio(codec=codec.OPUS),
-        tracks=[
-            VIDEO,
-            Track("audio", "A_OPUS", "opus", ffprobe_fields={"channels": 2}),
-        ],
-    ),
-    Case(
-        id="opus-3.0",
-        build=lambda: video().audio(codec=codec.OPUS, channel_layout="3.0"),
-        tracks=[
-            VIDEO,
-            Track(
-                "audio",
-                "A_OPUS",
-                "opus",
-                ffprobe_fields={"channels": 3, "channel_layout": "3.0"},
-            ),
-        ],
-    ),
-    Case(
-        id="opus-5.0",
-        build=lambda: video().audio(codec=codec.OPUS, channel_layout="5.0"),
-        tracks=[
-            VIDEO,
-            Track(
-                "audio",
-                "A_OPUS",
-                "opus",
-                ffprobe_fields={"channels": 5, "channel_layout": "5.0"},
-            ),
-        ],
-    ),
-    Case(
-        id="opus-5.1",
-        build=lambda: video().audio(codec=codec.OPUS, channel_layout="5.1"),
-        tracks=[
-            VIDEO,
-            Track(
-                "audio",
-                "A_OPUS",
-                "opus",
-                ffprobe_fields={"channels": 6, "channel_layout": "5.1"},
-            ),
-        ],
-    ),
-    Case(
-        id="opus-6.1",
-        build=lambda: video().audio(codec=codec.OPUS, channel_layout="6.1"),
-        tracks=[
-            VIDEO,
-            Track(
-                "audio",
-                "A_OPUS",
-                "opus",
-                ffprobe_fields={"channels": 7, "channel_layout": "6.1"},
-            ),
-        ],
-    ),
-    Case(
-        id="opus-7.1",
-        build=lambda: video().audio(codec=codec.OPUS, channel_layout="7.1"),
-        tracks=[
-            VIDEO,
-            Track(
-                "audio",
-                "A_OPUS",
-                "opus",
-                ffprobe_fields={"channels": 8, "channel_layout": "7.1"},
-            ),
-        ],
     ),
     Case(
         id="ass",

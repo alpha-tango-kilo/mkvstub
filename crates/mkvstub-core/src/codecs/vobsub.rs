@@ -27,7 +27,11 @@ const END_OF_COMMANDS: u8 = 0xFF;
 const PIXELS_OFFSET: u16 = 4;
 
 impl CodecImpl for VobSub {
-    fn codec_private(&self, _track: &Track) -> Option<Vec<u8>> {
+    fn codec_private(
+        &self,
+        _track: &Track,
+        _duration_ns: u64,
+    ) -> Option<Vec<u8>> {
         Some(IDX.as_bytes().to_vec())
     }
 

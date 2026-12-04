@@ -21,7 +21,11 @@ const HEADER: &str = include_str!("../../assets/subtitles/header.ass");
 const EVENT: &str = include_str!("../../assets/subtitles/event.ass");
 
 impl CodecImpl for Ass {
-    fn codec_private(&self, _track: &Track) -> Option<Vec<u8>> {
+    fn codec_private(
+        &self,
+        _track: &Track,
+        _duration_ns: u64,
+    ) -> Option<Vec<u8>> {
         Some(HEADER.as_bytes().to_vec())
     }
 

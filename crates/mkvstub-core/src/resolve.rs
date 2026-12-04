@@ -715,11 +715,11 @@ mod tests {
         );
         let err = error(
             "[[video]]\ncodec = \"avc\"\n[[audio]]\ncodec = \
-             \"opus\"\nchannels = 4",
+             \"opus\"\nchannels = 9",
         );
         assert_eq!(
             err.to_string(),
-            "audio track 1: opus has no channel layout with 4 channels"
+            "audio track 1: opus has no channel layout with 9 channels"
         );
     }
 

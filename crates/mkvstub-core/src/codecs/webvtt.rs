@@ -21,7 +21,11 @@ const CUE: &str = include_str!("../../assets/subtitles/cue.vtt");
 
 impl CodecImpl for WebVtt {
     /// The WebVTT file header: everything before the first cue.
-    fn codec_private(&self, _track: &Track) -> Option<Vec<u8>> {
+    fn codec_private(
+        &self,
+        _track: &Track,
+        _duration_ns: u64,
+    ) -> Option<Vec<u8>> {
         Some(HEADER.as_bytes().to_vec())
     }
 

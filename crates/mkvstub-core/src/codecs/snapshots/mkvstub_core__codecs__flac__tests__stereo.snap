@@ -1,0 +1,6 @@
+---
+source: crates/mkvstub-core/src/codecs/flac.rs
+expression: "format!(\"header: {}\\nframe: {}\",\nhex(&Flac.codec_private(&track, duration_ns).unwrap()), hex(&frames[0].data))"
+---
+header: 66 4c 61 43 80 00 00 22 0f a4 0f a4 00 00 00 00 00 00 0b b8 02 f0 00 00 0f a4 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+frame: ff f8 7a 18 00 0f a3 03 00 00 00 00 00 00 51 0d
