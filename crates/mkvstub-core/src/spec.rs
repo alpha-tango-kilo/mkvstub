@@ -8,7 +8,7 @@
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 
-use crate::codec::Codec;
+use crate::{codec::Codec, defaults};
 
 /// Tags, keyed by tag name, in the order given.
 ///
@@ -34,8 +34,11 @@ pub struct ExplicitTag {
     /// The tag's text.
     pub value: String,
     /// The tag's language. Defaults to English.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub lang: Option<String>,
+    #[serde(
+        default = "defaults::tag_language",
+        skip_serializing_if = "defaults::is_tag_language"
+    )]
+    pub lang: String,
 }
 
 /// A whole MKV file.
@@ -75,15 +78,18 @@ pub struct Video {
     /// The track name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
-    /// The track language.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub lang: Option<String>,
+    /// The track language. Defaults to `und`.
+    #[serde(
+        default = "defaults::track_language",
+        skip_serializing_if = "defaults::is_track_language"
+    )]
+    pub lang: String,
     /// Whether the track is flagged default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default: Option<bool>,
-    /// Whether the track is flagged forced.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub forced: Option<bool>,
+    /// Whether the track is flagged forced. Defaults to `false`.
+    #[serde(default, skip_serializing_if = "defaults::is_default")]
+    pub forced: bool,
     /// Track-level tags.
     #[serde(default, skip_serializing_if = "Tags::is_empty")]
     pub tags: Tags,
@@ -96,15 +102,21 @@ pub struct Video {
     /// The codec level, e.g. `5.1`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub level: Option<String>,
-    /// The width in pixels.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub width: Option<u32>,
-    /// The height in pixels.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub height: Option<u32>,
-    /// The colour space (matrix coefficients).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub colour_space: Option<ColourSpace>,
+    /// The width in pixels. Defaults to 1920.
+    #[serde(
+        default = "defaults::width",
+        skip_serializing_if = "defaults::is_width"
+    )]
+    pub width: u32,
+    /// The height in pixels. Defaults to 1080.
+    #[serde(
+        default = "defaults::height",
+        skip_serializing_if = "defaults::is_height"
+    )]
+    pub height: u32,
+    /// The colour space (matrix coefficients). Defaults to `yuv`.
+    #[serde(default, skip_serializing_if = "defaults::is_default")]
+    pub colour_space: ColourSpace,
     /// The colour transfer characteristics.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub colour_transfer: Option<ColourTransfer>,
@@ -122,15 +134,18 @@ pub struct Audio {
     /// The track name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
-    /// The track language.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub lang: Option<String>,
+    /// The track language. Defaults to `und`.
+    #[serde(
+        default = "defaults::track_language",
+        skip_serializing_if = "defaults::is_track_language"
+    )]
+    pub lang: String,
     /// Whether the track is flagged default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default: Option<bool>,
-    /// Whether the track is flagged forced.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub forced: Option<bool>,
+    /// Whether the track is flagged forced. Defaults to `false`.
+    #[serde(default, skip_serializing_if = "defaults::is_default")]
+    pub forced: bool,
     /// Track-level tags.
     #[serde(default, skip_serializing_if = "Tags::is_empty")]
     pub tags: Tags,
@@ -139,7 +154,7 @@ pub struct Audio {
     pub channels: Option<u8>,
     /// The channel layout, e.g. `5.1`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub channel_layout: Option<String>,
+    pub channel_layout: Option<ChannelLayout>,
 }
 
 /// A subtitle track.
@@ -151,15 +166,18 @@ pub struct Subtitle {
     /// The track name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
-    /// The track language.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub lang: Option<String>,
+    /// The track language. Defaults to `und`.
+    #[serde(
+        default = "defaults::track_language",
+        skip_serializing_if = "defaults::is_track_language"
+    )]
+    pub lang: String,
     /// Whether the track is flagged default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default: Option<bool>,
-    /// Whether the track is flagged forced.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub forced: Option<bool>,
+    /// Whether the track is flagged forced. Defaults to `false`.
+    #[serde(default, skip_serializing_if = "defaults::is_default")]
+    pub forced: bool,
     /// Track-level tags.
     #[serde(default, skip_serializing_if = "Tags::is_empty")]
     pub tags: Tags,
@@ -177,6 +195,84 @@ pub struct Attachment {
     pub content_type: String,
 }
 
+/// An audio channel layout, named by its speaker counts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ChannelLayout {
+    /// Mono.
+    #[serde(rename = "1.0")]
+    Mono,
+    /// Stereo.
+    #[serde(rename = "2.0")]
+    Stereo,
+    /// Stereo plus LFE.
+    #[serde(rename = "2.1")]
+    Stereo1,
+    /// Left, right and centre.
+    #[serde(rename = "3.0")]
+    Surround,
+    /// Left, right, centre and back centre.
+    #[serde(rename = "4.0")]
+    Quad,
+    /// 5.0.
+    #[serde(rename = "5.0")]
+    Five,
+    /// 5.1.
+    #[serde(rename = "5.1")]
+    FivePointOne,
+    /// 6.1.
+    #[serde(rename = "6.1")]
+    SixPointOne,
+    /// 7.1.
+    #[serde(rename = "7.1")]
+    SevenPointOne,
+}
+
+impl ChannelLayout {
+    /// The spec name, e.g. `5.1`.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Mono => "1.0",
+            Self::Stereo => "2.0",
+            Self::Stereo1 => "2.1",
+            Self::Surround => "3.0",
+            Self::Quad => "4.0",
+            Self::Five => "5.0",
+            Self::FivePointOne => "5.1",
+            Self::SixPointOne => "6.1",
+            Self::SevenPointOne => "7.1",
+        }
+    }
+
+    /// The number of channels in the layout.
+    pub const fn channels(self) -> u8 {
+        match self {
+            Self::Mono => 1,
+            Self::Stereo => 2,
+            Self::Stereo1 | Self::Surround => 3,
+            Self::Quad => 4,
+            Self::Five => 5,
+            Self::FivePointOne => 6,
+            Self::SixPointOne => 7,
+            Self::SevenPointOne => 8,
+        }
+    }
+
+    /// The usual layout for a channel count, if there is one.
+    pub const fn for_channels(channels: u8) -> Option<Self> {
+        Some(match channels {
+            1 => Self::Mono,
+            2 => Self::Stereo,
+            3 => Self::Stereo1,
+            4 => Self::Quad,
+            5 => Self::Five,
+            6 => Self::FivePointOne,
+            7 => Self::SixPointOne,
+            8 => Self::SevenPointOne,
+            _ => return None,
+        })
+    }
+}
+
 /// An HEVC tier.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -188,10 +284,13 @@ pub enum HevcTier {
 }
 
 /// Colour space: which matrix turns the coded samples into RGB.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize,
+)]
 #[serde(rename_all = "lowercase")]
 pub enum ColourSpace {
-    /// YUV with no specific matrix (Matroska's "unspecified").
+    /// YUV with no specific matrix (Matroska's "unspecified"). The default.
+    #[default]
     Yuv,
     /// RGB (identity matrix).
     Rgb,
@@ -275,17 +374,19 @@ mod tests {
         assert_eq!(spec.video[0].name.as_deref(), Some("foo"));
         assert_eq!(spec.audio[0].codec, Codec::Opus);
         assert_eq!(spec.subtitle[0].codec, Codec::Ass);
-        assert_eq!(spec.subtitle[0].lang.as_deref(), Some("enm"));
+        assert_eq!(spec.subtitle[0].lang, "enm");
         assert_eq!(spec.attachment[0].content_type, "font/ttf");
     }
 
     #[test]
-    fn unset_fields_stay_unset() {
+    fn unset_fields_take_their_defaults() {
         let spec = Spec::from_toml("[[video]]\ncodec = \"avc\"").unwrap();
         let video = &spec.video[0];
-        assert_eq!(video.lang, None);
+        assert_eq!(video.lang, "und");
+        assert!(!video.forced);
+        assert_eq!((video.width, video.height), (1920, 1080));
+        assert_eq!(video.colour_space, ColourSpace::Yuv);
         assert_eq!(video.default, None);
-        assert_eq!(video.width, None);
         assert!(video.tags.is_empty());
     }
 
@@ -300,6 +401,16 @@ mod tests {
     fn output_omits_unset_fields() {
         let spec = Spec::from_toml("[[audio]]\ncodec = \"opus\"").unwrap();
         assert_eq!(spec.to_toml().unwrap(), "[[audio]]\ncodec = \"opus\"\n");
+    }
+
+    #[test]
+    fn output_omits_default_values() {
+        let spec = Spec::from_toml(
+            "[[video]]\ncodec = \"avc\"\nlang = \"und\"\nforced = \
+             false\nwidth = 1920\nheight = 1080\ncolour_space = \"yuv\"",
+        )
+        .unwrap();
+        assert_eq!(spec.to_toml().unwrap(), "[[video]]\ncodec = \"avc\"\n");
     }
 
     #[test]
@@ -327,7 +438,7 @@ mod tests {
             spec.tags["MY-TAG"],
             TagValue::Explicit(ExplicitTag {
                 value: "v".into(),
-                lang: Some("fr".into()),
+                lang: "fr".into(),
             })
         );
         let text = spec.to_toml().unwrap();
@@ -345,7 +456,7 @@ mod tests {
             "#,
         )
         .unwrap();
-        assert_eq!(spec.video[0].colour_space, Some(ColourSpace::Bt2020nc));
+        assert_eq!(spec.video[0].colour_space, ColourSpace::Bt2020nc);
         assert_eq!(
             spec.video[0].colour_transfer,
             Some(ColourTransfer::Bt2020_10)
@@ -362,6 +473,44 @@ mod tests {
             Spec::from_toml("[[video]]\ncodec = \"hevc\"\ntier = \"ultra\"")
                 .unwrap_err();
         assert!(err.to_string().contains("unknown variant `ultra`"), "{err}");
+    }
+
+    #[test]
+    fn channel_layouts_use_numeric_names() {
+        let spec = Spec::from_toml(
+            "[[audio]]\ncodec = \"ac3\"\nchannel_layout = \"5.1\"",
+        )
+        .unwrap();
+        assert_eq!(
+            spec.audio[0].channel_layout,
+            Some(ChannelLayout::FivePointOne)
+        );
+        assert!(
+            Spec::from_toml(
+                "[[audio]]\ncodec = \"ac3\"\nchannel_layout = \"stereo\""
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn layout_defaults_match_their_channel_counts() {
+        for channels in 1..=8 {
+            let layout = ChannelLayout::for_channels(channels).unwrap();
+            assert_eq!(layout.channels(), channels);
+        }
+        assert_eq!(ChannelLayout::for_channels(0), None);
+        assert_eq!(ChannelLayout::for_channels(9), None);
+    }
+
+    #[test]
+    fn layout_names_match_serde() {
+        for channels in 1..=8 {
+            let layout = ChannelLayout::for_channels(channels).unwrap();
+            let value = toml::Value::try_from(layout).unwrap();
+            assert_eq!(value.as_str(), Some(layout.name()));
+        }
+        assert_eq!(ChannelLayout::Surround.name(), "3.0");
     }
 
     #[test]

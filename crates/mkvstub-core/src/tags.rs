@@ -96,10 +96,9 @@ pub fn to_spec(tags: &[Tag]) -> Result<Tags, TagError> {
 fn spec_entry(tag: &Tag) -> (String, TagValue) {
     let english = tag.lang == Language::ENGLISH;
     if tag.name.contains('-') {
-        let lang = (!english).then(|| tag.lang.spec_name().to_owned());
         let value = TagValue::Explicit(ExplicitTag {
             value: tag.value.clone(),
-            lang,
+            lang: tag.lang.spec_name().to_owned(),
         });
         (tag.name.clone(), value)
     } else if english {
@@ -124,11 +123,7 @@ fn resolve_one(key: &str, value: &TagValue) -> Result<Tag, TagError> {
             None => (key, text, Language::ENGLISH),
         },
         TagValue::Explicit(ExplicitTag { value, lang }) => {
-            let lang = match lang {
-                Some(lang) => parse_lang(lang)?,
-                None => Language::ENGLISH,
-            };
-            (key, value, lang)
+            (key, value, parse_lang(lang)?)
         },
     };
     if name.is_empty() {

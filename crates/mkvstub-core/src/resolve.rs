@@ -1,0 +1,604 @@
+//! Resolution: applying defaults to a [`Spec`] and validating it, giving
+//! the fully specified [`File`] the writer works from.
+//!
+//! Codec-specific parameters (profile and level) are validated by each
+//! codec as it's implemented.
+
+use std::fmt;
+
+use thiserror::Error;
+
+use crate::{
+    codec::{Codec, TrackKind},
+    defaults,
+    lang::{Language, LanguageError},
+    spec::{self, ChannelLayout, ColourSpace, ColourTransfer, HevcTier, Spec},
+    tags::{self, Tag, TagError},
+};
+
+/// A fully specified file, ready to write.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct File {
+    /// The segment title.
+    pub title: Option<String>,
+    /// File-level tags.
+    pub tags: Vec<Tag>,
+    /// Tracks in track-number order: video, then audio, then subtitles.
+    pub tracks: Vec<Track>,
+    /// Attached files.
+    pub attachments: Vec<Attachment>,
+}
+
+/// A fully specified track.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Track {
+    /// The Matroska track number, starting at 1.
+    pub number: u64,
+    /// The codec.
+    pub codec: Codec,
+    /// The track name.
+    pub name: Option<String>,
+    /// The track language.
+    pub lang: Language,
+    /// Whether the track is flagged default.
+    pub default: bool,
+    /// Whether the track is flagged forced.
+    pub forced: bool,
+    /// Track-level tags.
+    pub tags: Vec<Tag>,
+    /// Settings that depend on the kind of track.
+    pub params: Params,
+}
+
+/// Settings that depend on the kind of track.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Params {
+    /// A video track's settings.
+    Video(Video),
+    /// An audio track's settings.
+    Audio(Audio),
+    /// Subtitle tracks have no extra settings.
+    Subtitle,
+}
+
+/// A video track's settings.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Video {
+    /// The width in pixels.
+    pub width: u32,
+    /// The height in pixels.
+    pub height: u32,
+    /// The colour space.
+    pub colour_space: ColourSpace,
+    /// The colour transfer characteristics, if given.
+    pub colour_transfer: Option<ColourTransfer>,
+    /// The Dolby Vision profile, if any.
+    pub dv_profile: Option<u8>,
+    /// The codec profile, as given.
+    pub profile: Option<String>,
+    /// The HEVC tier, if given.
+    pub tier: Option<HevcTier>,
+    /// The codec level, as given.
+    pub level: Option<String>,
+}
+
+/// An audio track's settings.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Audio {
+    /// The channel layout; its channel count is the track's.
+    pub layout: ChannelLayout,
+    /// The sample rate in Hz.
+    pub sample_rate: u32,
+}
+
+impl Default for Video {
+    fn default() -> Self {
+        Self {
+            width: defaults::width(),
+            height: defaults::height(),
+            colour_space: ColourSpace::default(),
+            colour_transfer: None,
+            dv_profile: None,
+            profile: None,
+            tier: None,
+            level: None,
+        }
+    }
+}
+
+impl Default for Audio {
+    fn default() -> Self {
+        Self {
+            layout: ChannelLayout::for_channels(defaults::CHANNELS)
+                .expect("the default channel count has a layout"),
+            sample_rate: defaults::SAMPLE_RATE,
+        }
+    }
+}
+
+/// An attached file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Attachment {
+    /// The Matroska file UID, starting at 1.
+    pub uid: u64,
+    /// The file name.
+    pub name: String,
+    /// The media type.
+    pub content_type: String,
+}
+
+/// Which track an error is about, e.g. "audio track 2".
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TrackRef {
+    /// The kind of track, from the spec array it's in.
+    pub kind: TrackKind,
+    /// The track's position in that array, starting at 1.
+    pub index: usize,
+}
+
+impl fmt::Display for TrackRef {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} track {}", self.kind, self.index)
+    }
+}
+
+/// A spec that can't be resolved.
+#[derive(Debug, Error)]
+pub enum ResolveError {
+    /// A codec in the wrong kind of track, e.g. Opus as video.
+    #[error("{track}: {codec} is not a {} codec", track.kind)]
+    WrongKind {
+        /// The track.
+        track: TrackRef,
+        /// The codec given.
+        codec: Codec,
+    },
+    /// A codec mkvstub recognises but can't build.
+    #[error("{track}: {codec} is not supported")]
+    Unsupported {
+        /// The track.
+        track: TrackRef,
+        /// The codec given.
+        codec: Codec,
+    },
+    /// An invalid track language.
+    #[error("{track}: invalid language")]
+    Language {
+        /// The track.
+        track: TrackRef,
+        /// Why the language is invalid.
+        source: LanguageError,
+    },
+    /// Invalid file-level tags.
+    #[error("invalid file tags")]
+    FileTags {
+        /// Why the tags are invalid.
+        source: TagError,
+    },
+    /// Invalid track-level tags.
+    #[error("{track}: invalid tags")]
+    TrackTags {
+        /// The track.
+        track: TrackRef,
+        /// Why the tags are invalid.
+        source: TagError,
+    },
+    /// A zero width or height.
+    #[error("{track}: width and height must be non-zero")]
+    ZeroSize {
+        /// The track.
+        track: TrackRef,
+    },
+    /// A tier on a codec other than HEVC.
+    #[error("{track}: only HEVC has a tier")]
+    Tier {
+        /// The track.
+        track: TrackRef,
+    },
+    /// A Dolby Vision profile that doesn't exist or doesn't fit the codec.
+    #[error("{track}: Dolby Vision profile {profile} is not valid for {codec}")]
+    DolbyVision {
+        /// The track.
+        track: TrackRef,
+        /// The profile given.
+        profile: u8,
+        /// The track's codec.
+        codec: Codec,
+    },
+    /// A channel count no layout covers.
+    #[error("{track}: {channels} channels is not supported (1 to 8)")]
+    Channels {
+        /// The track.
+        track: TrackRef,
+        /// The count given.
+        channels: u8,
+    },
+    /// A channel count that contradicts the layout.
+    #[error(
+        "{track}: channel layout {} has {} channels, not {channels}",
+        layout.name(),
+        layout.channels()
+    )]
+    LayoutMismatch {
+        /// The track.
+        track: TrackRef,
+        /// The layout given.
+        layout: ChannelLayout,
+        /// The count given.
+        channels: u8,
+    },
+}
+
+/// Applies defaults to a spec and validates it.
+pub fn resolve(spec: &Spec) -> Result<File, ResolveError> {
+    let tags = tags::resolve(&spec.tags)
+        .map_err(|source| ResolveError::FileTags { source })?;
+    let mut tracks = Vec::new();
+    let mut next_number = 1..;
+    let mut number = || next_number.next().expect("unbounded range");
+
+    for (i, video) in spec.video.iter().enumerate() {
+        let track = TrackRef {
+            kind: TrackKind::Video,
+            index: i + 1,
+        };
+        let common = Common {
+            codec: video.codec,
+            name: &video.name,
+            lang: &video.lang,
+            // Only the first video track is default unless the spec says
+            // otherwise.
+            default: video.default.unwrap_or(i == 0),
+            forced: video.forced,
+            tags: &video.tags,
+        };
+        let params = Params::Video(resolve_video(track, video)?);
+        tracks.push(common.resolve(track, number(), params)?);
+    }
+    for (i, audio) in spec.audio.iter().enumerate() {
+        let track = TrackRef {
+            kind: TrackKind::Audio,
+            index: i + 1,
+        };
+        let common = Common {
+            codec: audio.codec,
+            name: &audio.name,
+            lang: &audio.lang,
+            default: audio.default.unwrap_or_default(),
+            forced: audio.forced,
+            tags: &audio.tags,
+        };
+        let params = Params::Audio(resolve_audio(track, audio)?);
+        tracks.push(common.resolve(track, number(), params)?);
+    }
+    for (i, subtitle) in spec.subtitle.iter().enumerate() {
+        let track = TrackRef {
+            kind: TrackKind::Subtitle,
+            index: i + 1,
+        };
+        let common = Common {
+            codec: subtitle.codec,
+            name: &subtitle.name,
+            lang: &subtitle.lang,
+            default: subtitle.default.unwrap_or_default(),
+            forced: subtitle.forced,
+            tags: &subtitle.tags,
+        };
+        tracks.push(common.resolve(track, number(), Params::Subtitle)?);
+    }
+
+    let attachments = spec
+        .attachment
+        .iter()
+        .zip(1..)
+        .map(|(attachment, uid)| Attachment {
+            uid,
+            name: attachment.name.clone(),
+            content_type: attachment.content_type.clone(),
+        })
+        .collect();
+
+    Ok(File {
+        title: spec.name.clone(),
+        tags,
+        tracks,
+        attachments,
+    })
+}
+
+/// The fields every kind of track shares, borrowed from the spec.
+struct Common<'a> {
+    codec: Codec,
+    name: &'a Option<String>,
+    lang: &'a str,
+    default: bool,
+    forced: bool,
+    tags: &'a spec::Tags,
+}
+
+impl Common<'_> {
+    fn resolve(
+        self,
+        track: TrackRef,
+        number: u64,
+        params: Params,
+    ) -> Result<Track, ResolveError> {
+        let codec = self.codec;
+        if codec.kind() != track.kind {
+            return Err(ResolveError::WrongKind { track, codec });
+        }
+        if !codec.is_supported() {
+            return Err(ResolveError::Unsupported { track, codec });
+        }
+        let lang = self
+            .lang
+            .parse()
+            .map_err(|source| ResolveError::Language { track, source })?;
+        let tags = tags::resolve(self.tags)
+            .map_err(|source| ResolveError::TrackTags { track, source })?;
+        Ok(Track {
+            number,
+            codec,
+            name: self.name.clone(),
+            lang,
+            default: self.default,
+            forced: self.forced,
+            tags,
+            params,
+        })
+    }
+}
+
+fn resolve_video(
+    track: TrackRef,
+    video: &spec::Video,
+) -> Result<Video, ResolveError> {
+    let (width, height) = (video.width, video.height);
+    if width == 0 || height == 0 {
+        return Err(ResolveError::ZeroSize { track });
+    }
+    if video.tier.is_some() && video.codec != Codec::Hevc {
+        return Err(ResolveError::Tier { track });
+    }
+    if let Some(profile) = video.dv_profile {
+        let fits = match profile {
+            5 | 7 | 8 => video.codec == Codec::Hevc,
+            9 => video.codec == Codec::Avc,
+            10 => video.codec == Codec::Av1,
+            _ => false,
+        };
+        if !fits {
+            return Err(ResolveError::DolbyVision {
+                track,
+                profile,
+                codec: video.codec,
+            });
+        }
+    }
+    Ok(Video {
+        width,
+        height,
+        colour_space: video.colour_space,
+        colour_transfer: video.colour_transfer,
+        dv_profile: video.dv_profile,
+        profile: video.profile.clone(),
+        tier: video.tier,
+        level: video.level.clone(),
+    })
+}
+
+fn resolve_audio(
+    track: TrackRef,
+    audio: &spec::Audio,
+) -> Result<Audio, ResolveError> {
+    let layout = match (audio.channels, audio.channel_layout) {
+        (Some(channels), Some(layout)) if layout.channels() != channels => {
+            return Err(ResolveError::LayoutMismatch {
+                track,
+                layout,
+                channels,
+            });
+        },
+        (_, Some(layout)) => layout,
+        (channels, None) => {
+            let channels = channels.unwrap_or(defaults::CHANNELS);
+            ChannelLayout::for_channels(channels)
+                .ok_or(ResolveError::Channels { track, channels })?
+        },
+    };
+    Ok(Audio {
+        layout,
+        sample_rate: defaults::SAMPLE_RATE,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn resolved(toml: &str) -> File {
+        resolve(&Spec::from_toml(toml).unwrap()).unwrap()
+    }
+
+    fn error(toml: &str) -> ResolveError {
+        resolve(&Spec::from_toml(toml).unwrap()).unwrap_err()
+    }
+
+    #[test]
+    fn spec_example_with_defaults() {
+        let file = resolved(
+            r#"
+            name = "Test file"
+            [[video]]
+            name = "foo"
+            codec = "hevc"
+            [[audio]]
+            name = "bar"
+            lang = "ja"
+            codec = "opus"
+            [[subtitle]]
+            name = "Dialogue"
+            lang = "enm"
+            codec = "ASS"
+            [[attachment]]
+            name = "MyFont.ttf"
+            content_type = "font/ttf"
+            "#,
+        );
+        assert_eq!(file.title.as_deref(), Some("Test file"));
+        let [video, audio, subtitle] = &file.tracks[..] else {
+            panic!("expected three tracks");
+        };
+        assert_eq!((video.number, audio.number, subtitle.number), (1, 2, 3));
+        assert!(video.default && !audio.default && !subtitle.default);
+        assert_eq!(video.lang, Language::UNDETERMINED);
+        assert_eq!(audio.lang, "jpn".parse().unwrap());
+        assert_eq!(video.params, Params::Video(Video::default()));
+        assert_eq!(audio.params, Params::Audio(Audio::default()));
+        assert_eq!(file.attachments[0].uid, 1);
+    }
+
+    #[test]
+    fn default_settings() {
+        let video = Video::default();
+        assert_eq!((video.width, video.height), (1920, 1080));
+        assert_eq!(video.colour_space, ColourSpace::Yuv);
+        assert_eq!(Audio::default(), Audio {
+            layout: ChannelLayout::Stereo,
+            sample_rate: 48_000,
+        });
+    }
+
+    #[test]
+    fn only_the_first_video_track_is_default() {
+        let file = resolved(
+            r#"
+            [[video]]
+            codec = "avc"
+            [[video]]
+            codec = "avc"
+            [[audio]]
+            codec = "aac"
+            default = true
+            "#,
+        );
+        let defaults: Vec<_> = file.tracks.iter().map(|t| t.default).collect();
+        assert_eq!(defaults, [true, false, true]);
+    }
+
+    #[test]
+    fn layout_and_channels() {
+        let layout = |toml: &str| match &resolved(toml).tracks[0].params {
+            Params::Audio(audio) => audio.layout,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(
+            layout("[[audio]]\ncodec = \"ac3\"\nchannels = 6"),
+            ChannelLayout::FivePointOne
+        );
+        assert_eq!(
+            layout("[[audio]]\ncodec = \"ac3\"\nchannel_layout = \"3.0\""),
+            ChannelLayout::Surround
+        );
+        assert_eq!(
+            layout(
+                "[[audio]]\ncodec = \"ac3\"\nchannels = 3\nchannel_layout = \
+                 \"3.0\""
+            ),
+            ChannelLayout::Surround
+        );
+    }
+
+    #[test]
+    fn layout_mismatch_is_an_error() {
+        let err = error(
+            "[[audio]]\ncodec = \"ac3\"\nchannels = 2\nchannel_layout = \
+             \"5.1\"",
+        );
+        assert_eq!(
+            err.to_string(),
+            "audio track 1: channel layout 5.1 has 6 channels, not 2"
+        );
+    }
+
+    #[test]
+    fn unusual_channel_counts_are_errors() {
+        for channels in [0, 9] {
+            let err = error(&format!(
+                "[[audio]]\ncodec = \"ac3\"\nchannels = {channels}"
+            ));
+            assert!(matches!(err, ResolveError::Channels { .. }), "{err}");
+        }
+    }
+
+    #[test]
+    fn codec_must_match_the_track_kind() {
+        let err = error("[[video]]\ncodec = \"opus\"");
+        assert_eq!(err.to_string(), "video track 1: opus is not a video codec");
+    }
+
+    #[test]
+    fn unsupported_codecs_are_errors() {
+        for (kind, codec) in [
+            ("video", "vp9"),
+            ("audio", "dts"),
+            ("audio", "dtsx"),
+            ("audio", "truehd"),
+            ("audio", "atmos"),
+        ] {
+            let err = error(&format!("[[{kind}]]\ncodec = \"{codec}\""));
+            assert_eq!(
+                err.to_string(),
+                format!("{kind} track 1: {codec} is not supported")
+            );
+        }
+    }
+
+    #[test]
+    fn invalid_languages_name_the_track() {
+        let err = error(
+            "[[audio]]\ncodec = \"aac\"\n[[audio]]\ncodec = \"aac\"\nlang = \
+             \"qqq\"",
+        );
+        assert_eq!(err.to_string(), "audio track 2: invalid language");
+    }
+
+    #[test]
+    fn tag_errors_say_where_they_are() {
+        let err = error("tags = { \"jp-X\" = \"y\" }");
+        assert!(matches!(err, ResolveError::FileTags { .. }), "{err}");
+        let err =
+            error("[[subtitle]]\ncodec = \"srt\"\ntags = { \"-X\" = \"y\" }");
+        assert_eq!(err.to_string(), "subtitle track 1: invalid tags");
+    }
+
+    #[test]
+    fn zero_sizes_are_errors() {
+        let err = error("[[video]]\ncodec = \"avc\"\nwidth = 0");
+        assert!(matches!(err, ResolveError::ZeroSize { .. }), "{err}");
+    }
+
+    #[test]
+    fn tier_is_hevc_only() {
+        let err = error("[[video]]\ncodec = \"avc\"\ntier = \"high\"");
+        assert!(matches!(err, ResolveError::Tier { .. }), "{err}");
+        resolved("[[video]]\ncodec = \"hevc\"\ntier = \"high\"");
+    }
+
+    #[test]
+    fn dolby_vision_profiles_must_fit_the_codec() {
+        for (codec, profile) in
+            [("hevc", 8), ("hevc", 5), ("avc", 9), ("av1", 10)]
+        {
+            resolved(&format!(
+                "[[video]]\ncodec = \"{codec}\"\ndv_profile = {profile}"
+            ));
+        }
+        for (codec, profile) in [("avc", 8), ("hevc", 10), ("hevc", 6)] {
+            let err = error(&format!(
+                "[[video]]\ncodec = \"{codec}\"\ndv_profile = {profile}"
+            ));
+            assert!(matches!(err, ResolveError::DolbyVision { .. }), "{err}");
+        }
+    }
+}
