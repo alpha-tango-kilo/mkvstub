@@ -4,7 +4,7 @@ and mkvmerge and ffprobe must read back what the spec says."""
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import pytest
 
@@ -101,7 +101,40 @@ CASES = [
         ffprobe_tags={"ARTIST-eng": "x", "TITLE-jpn": "t", "COMMENT": "c"},
         attachments=[("MyFont.ttf", "font/ttf")],
     ),
+    Case(
+        id="attachments",
+        build=lambda: (
+            MkvBuilder()
+            .subtitle(codec=codec.SRT)
+            .attachment(name="cover.png", content_type="image/png")
+            .attachment(name="cover.jpg", content_type="image/jpeg")
+            # ffmpeg decodes image types whatever the name, so these need
+            # valid images too.
+            .attachment(name="logo.gif", content_type="image/gif")
+            .attachment(name="scan.tif", content_type="image/tiff")
+            .attachment(name="photo.png", content_type="image/png")
+            .attachment(name="font.ttf", content_type="font/ttf")
+        ),
+        tracks=[Track("subtitle", "S_TEXT/UTF8", "subrip")],
+        attachments=[
+            ("cover.png", "image/png"),
+            ("cover.jpg", "image/jpeg"),
+            ("logo.gif", "image/gif"),
+            ("scan.tif", "image/tiff"),
+            ("photo.png", "image/png"),
+            ("font.ttf", "font/ttf"),
+        ],
+    ),
 ]
+
+
+def is_attachment(stream: dict[str, Any]) -> bool:
+    """Whether an ffprobe stream is an attachment. ffmpeg turns image
+    attachments into cover-art video streams."""
+    return (
+        stream["codec_type"] == "attachment"
+        or stream["disposition"]["attached_pic"] == 1
+    )
 
 
 @pytest.fixture(params=CASES, ids=[case.id for case in CASES])
@@ -122,11 +155,11 @@ def test_ffprobe(case: Case, path: Path) -> None:
     format_tags = info["format"].get("tags", {})
     assert format_tags.get("title") == case.title
     assert case.ffprobe_tags.items() <= format_tags.items()
-    attachments = [s for s in info["streams"] if s["codec_type"] == "attachment"]
+    attachments = [s for s in info["streams"] if is_attachment(s)]
     assert [(a["tags"]["filename"], a["tags"]["mimetype"]) for a in attachments] == (
         case.attachments
     )
-    streams = [s for s in info["streams"] if s["codec_type"] != "attachment"]
+    streams = [s for s in info["streams"] if not is_attachment(s)]
     assert len(streams) == len(case.tracks)
     for stream, track in zip(streams, case.tracks, strict=True):
         assert stream["codec_name"] == track.ffprobe_codec

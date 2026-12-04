@@ -22,6 +22,7 @@ use webm_iterable::{
 };
 
 use crate::{
+    attachments,
     codec::Codec,
     codecs::{self, Frame},
     resolve::{Attachment, File, Params, Track},
@@ -288,8 +289,9 @@ fn attached_file(attachment: &Attachment) -> MatroskaSpec {
     MatroskaSpec::AttachedFile(Master::Full(vec![
         MatroskaSpec::FileName(attachment.name.clone()),
         MatroskaSpec::FileMimeType(attachment.content_type.clone()),
-        // A single zero byte: ffmpeg and mkvmerge ignore empty attachments.
-        MatroskaSpec::FileData(vec![0]),
+        MatroskaSpec::FileData(
+            attachments::stub(&attachment.content_type).to_vec(),
+        ),
         MatroskaSpec::FileUID(attachment.uid),
     ]))
 }

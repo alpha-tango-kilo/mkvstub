@@ -1,5 +1,6 @@
 //! Core of mkvstub: spec model, validation, MKV writer and reader.
 
+mod attachments;
 pub mod codec;
 mod codecs;
 pub mod defaults;
