@@ -49,6 +49,8 @@ class Track:
     ffprobe_tags: dict[str, str] = field(default_factory=dict)
     # Other fields ffprobe reports for the stream, e.g. profile and size.
     ffprobe_fields: dict[str, object] = field(default_factory=dict)
+    # Track properties mkvmerge reports, e.g. default_duration.
+    mkvmerge_fields: dict[str, object] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -81,8 +83,18 @@ CASES = [
                     "width": 1920,
                     "height": 1080,
                     "pix_fmt": "yuv420p",
+                    "r_frame_rate": "24000/1001",
                 },
+                mkvmerge_fields={"default_duration": 41_708_333},
             )
+        ],
+    ),
+    Case(
+        id="avc-with-subtitles",
+        build=lambda: MkvBuilder().video(codec=codec.AVC).subtitle(codec=codec.SRT),
+        tracks=[
+            Track("video", "V_MPEG4/ISO/AVC", "h264", default=True),
+            Track("subtitle", "S_TEXT/UTF8", "subrip"),
         ],
     ),
     Case(
@@ -263,6 +275,24 @@ def test_ffprobe(case: Case, path: Path) -> None:
     assert len([f for f in frames if f["media_type"] == "subtitle"]) == len(subtitles)
 
 
+def test_tracks_last_as_long_as_the_file(case: Case, path: Path) -> None:
+    _, info = ffprobe(path)
+    # Every track's time base is one timestamp tick, so ends are compared as
+    # whole ticks; ffprobe's seconds are rounded to microseconds.
+    ends: dict[int, int] = {}
+    for packet in info["packets"]:
+        # Tracks come first; attachments, after them, have no timing.
+        index = packet["stream_index"]
+        if index >= len(case.tracks):
+            continue
+        ends[index] = max(ends.get(index, 0), packet["pts"] + packet["duration"])
+    assert sorted(ends) == list(range(len(case.tracks)))
+    assert len(set(ends.values())) == 1, f"tracks end at different ticks: {ends}"
+    numerator, denominator = map(int, info["streams"][0]["time_base"].split("/"))
+    end = next(iter(ends.values())) * numerator / denominator
+    assert end == pytest.approx(float(info["format"]["duration"]), abs=1e-6)
+
+
 def test_ffmpeg_decodes(case: Case, path: Path) -> None:
     _, info = ffprobe(path)
     run = ffmpeg_decode(path)
@@ -290,6 +320,9 @@ def test_mkvmerge(case: Case, path: Path) -> None:
         assert properties.get("track_name") == track.name
         assert properties["default_track"] == track.default
         assert properties["forced_track"] == track.forced
+        assert {key: properties.get(key) for key in track.mkvmerge_fields} == (
+            track.mkvmerge_fields
+        )
 
 
 def test_mpv(case: Case, path: Path) -> None:

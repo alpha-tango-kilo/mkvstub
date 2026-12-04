@@ -142,8 +142,8 @@ def ffmpeg_problems(lines: list[str], unrecognised: set[int]) -> list[str]:
 
 
 def ffprobe(path: Path) -> tuple[list[str], dict[str, Any]]:
-    """ffprobe's warnings and its stream, format and frame metadata. Showing
-    frames makes ffprobe decode every stream, subtitles included."""
+    """ffprobe's warnings and its stream, format, packet and frame metadata.
+    Showing frames makes ffprobe decode every stream, subtitles included."""
     run = _run(
         [
             "ffprobe",
@@ -151,6 +151,7 @@ def ffprobe(path: Path) -> tuple[list[str], dict[str, Any]]:
             "warning",
             "-show_streams",
             "-show_format",
+            "-show_packets",
             "-show_frames",
             "-of",
             "json",
@@ -159,7 +160,13 @@ def ffprobe(path: Path) -> tuple[list[str], dict[str, Any]]:
     )
     stdout_lines = set(run.stdout.splitlines())
     warnings = [line for line in run.output if line not in stdout_lines]
-    return warnings, json.loads(run.stdout)
+    info = json.loads(run.stdout)
+    # Asked for both, ffprobe lists packets and frames together; decoded
+    # subtitles are their own type.
+    entries = info.pop("packets_and_frames", [])
+    info["packets"] = [entry for entry in entries if entry["type"] == "packet"]
+    info["frames"] = [entry for entry in entries if entry["type"] != "packet"]
+    return warnings, info
 
 
 def ffmpeg_decode(path: Path) -> Run:

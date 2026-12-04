@@ -8,12 +8,12 @@ use crate::resolve::Track;
 pub(crate) struct Srt;
 
 impl CodecImpl for Srt {
-    /// A one-character cue lasting one millisecond. The text can't be
+    /// A one-character cue lasting the whole file. The text can't be
     /// empty: ffmpeg drops empty subtitle packets.
-    fn frames(&self, _track: &Track) -> Vec<Frame> {
+    fn frames(&self, _track: &Track, duration: u64) -> Vec<Frame> {
         vec![Frame {
             data: b".".to_vec(),
-            duration_ms: 1,
+            duration,
             keyframe: true,
         }]
     }

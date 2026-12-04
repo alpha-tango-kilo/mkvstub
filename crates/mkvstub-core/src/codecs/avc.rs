@@ -76,17 +76,19 @@ impl CodecImpl for Avc {
         Some(record.split_off(8))
     }
 
-    fn frames(&self, track: &Track) -> Vec<Frame> {
+    /// The IDR and P frames, each lasting half the duration.
+    fn frames(&self, track: &Track, duration: u64) -> Vec<Frame> {
         let (video, ..) = settings(track);
+        debug_assert!(duration % 2 == 0, "two frames of equal length");
         vec![
             Frame {
                 data: length_prefixed(idr_slice(video)),
-                duration_ms: 1,
+                duration: duration / 2,
                 keyframe: true,
             },
             Frame {
                 data: length_prefixed(skipped_p_slice(video)),
-                duration_ms: 1,
+                duration: duration / 2,
                 keyframe: false,
             },
         ]
@@ -326,11 +328,12 @@ mod tests {
 
     #[test]
     fn frames() {
-        let frames = Avc.frames(&track("[[video]]\ncodec = \"avc\""));
+        let frames = Avc.frames(&track("[[video]]\ncodec = \"avc\""), 2);
         let [idr, p] = &frames[..] else {
             panic!("expected two frames");
         };
         assert!(idr.keyframe && !p.keyframe);
+        assert_eq!((idr.duration, p.duration), (1, 1));
         // The IDR frame is 120x68 macroblocks of one byte each, plus the
         // length prefix, the NAL header, a 2-byte slice header and the
         // trailing byte.

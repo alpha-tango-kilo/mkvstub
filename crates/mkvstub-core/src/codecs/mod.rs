@@ -13,9 +13,10 @@ use crate::{codec::Codec, resolve::Track};
 pub(crate) struct Frame {
     /// The encoded frame.
     pub data: Vec<u8>,
-    /// How long the frame lasts, in milliseconds. Always positive: VLC
-    /// rejects a file whose content lasts no time at all.
-    pub duration_ms: u64,
+    /// How long the frame lasts, in timestamp ticks: one tick is one video
+    /// frame. Always positive: VLC rejects a file whose content lasts no time
+    /// at all.
+    pub duration: u64,
     /// Whether the frame decodes on its own.
     pub keyframe: bool,
 }
@@ -27,9 +28,10 @@ pub(crate) trait CodecImpl {
         None
     }
 
-    /// The stub frames, in order, generated from the track's settings. The
-    /// first is a keyframe; most codecs need only that one.
-    fn frames(&self, track: &Track) -> Vec<Frame>;
+    /// The stub frames, in order, generated from the track's settings.
+    /// Together they last exactly `duration` ticks, so every track ends at
+    /// the same time. The first is a keyframe; most codecs need only that one.
+    fn frames(&self, track: &Track, duration: u64) -> Vec<Frame>;
 }
 
 /// The implementation for a codec, if mkvstub has one yet.
