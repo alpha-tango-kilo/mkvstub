@@ -38,6 +38,9 @@ VLC_ALLOWED = [
     # files muxed by ffmpeg.
     re.compile(r"mkv demux warning: EOF$"),
     re.compile(r"mkv demux warning: cannot get block EOF\?$"),
+    # VLC's AAC decoder outputs nothing for the first frame (decoder delay)
+    # and says so; it does for AAC encoded by ffmpeg too.
+    re.compile(r"faad decoder warning: decoded zero sample$"),
     # VLC probes avcodec for subtitles before choosing its own decoder.
     re.compile(
         r"avcodec decoder warning: refusing to decode non validated subtitle codec"

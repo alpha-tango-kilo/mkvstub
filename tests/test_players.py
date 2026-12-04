@@ -107,6 +107,20 @@ def audio_cases(
 
 
 CASES = [
+    *audio_cases(
+        codec.AAC,
+        "A_AAC",
+        "aac",
+        {
+            "1.0": "mono",
+            "2.0": "stereo",
+            "3.0": "3.0",
+            "4.0": "4.0",
+            "5.0": "5.0",
+            "5.1": "5.1",
+            "7.1": "7.1",
+        },
+    ),
     *audio_cases(codec.MP3, "A_MPEG/L3", "mp3", {"1.0": "mono", "2.0": "stereo"}),
     *audio_cases(
         codec.OPUS,
