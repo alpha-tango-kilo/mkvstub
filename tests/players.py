@@ -48,15 +48,26 @@ VLC_ALLOWED = [
 ]
 
 
-# ffmpeg and ffprobe lines about attachment streams. ffmpeg picks an
-# attachment's codec from its MIME type, doesn't recognise most of them
-# (including the IANA font types), and has no decoder for any; it reports each
-# of these, but they say nothing about the file. Each pattern's group is the
-# stream index, so only lines about actual attachment streams are skipped.
-FFMPEG_ATTACHMENT_NOISE = [
-    re.compile(r"Could not find codec parameters for stream (\d+) \(Attachment: "),
+# ffmpeg and ffprobe lines about streams ffmpeg can't identify or decode,
+# which say nothing about the file:
+#
+# - attachments: ffmpeg picks an attachment's codec from its MIME type,
+#   doesn't recognise most (including the IANA font types), and has no
+#   decoder for any;
+# - codecs ffmpeg doesn't support, listed in `FFMPEG_UNRECOGNISED_CODEC_IDS`.
+#
+# Each pattern's group is the stream index, so only lines about those streams
+# are skipped.
+FFMPEG_UNRECOGNISED_NOISE = [
+    re.compile(
+        r"Could not find codec parameters for stream (\d+) \(\w+: none\): unknown codec"
+    ),
     re.compile(r"Unsupported codec with id \d+ for input stream (\d+)$"),
 ]
+
+# Matroska codec IDs ffmpeg doesn't recognise. ffmpeg only reads WebVTT under
+# WebM's `D_WEBVTT/SUBTITLES`.
+FFMPEG_UNRECOGNISED_CODEC_IDS = {"S_TEXT/WEBVTT"}
 
 # ffmpeg follows "Could not find codec parameters" with this hint.
 FFMPEG_PROBE_HINT = "Consider increasing the value for the 'analyzeduration'"
@@ -112,18 +123,19 @@ def attachment_streams(info: dict[str, Any]) -> set[int]:
     return {s["index"] for s in info["streams"] if s["codec_type"] == "attachment"}
 
 
-def ffmpeg_problems(lines: list[str], attachments: set[int]) -> list[str]:
-    """ffmpeg or ffprobe output lines, without those about attachments."""
+def ffmpeg_problems(lines: list[str], unrecognised: set[int]) -> list[str]:
+    """ffmpeg or ffprobe output lines, without those about the given streams,
+    which ffmpeg can't identify or decode."""
     problems = []
-    after_attachment = False
+    after_unrecognised = False
     for line in lines:
-        if after_attachment and FFMPEG_PROBE_HINT in line:
-            after_attachment = False
+        if after_unrecognised and FFMPEG_PROBE_HINT in line:
+            after_unrecognised = False
             continue
-        matches = (pattern.search(line) for pattern in FFMPEG_ATTACHMENT_NOISE)
+        matches = (pattern.search(line) for pattern in FFMPEG_UNRECOGNISED_NOISE)
         match = next((m for m in matches if m), None)
-        after_attachment = match is not None and int(match[1]) in attachments
-        if not after_attachment:
+        after_unrecognised = match is not None and int(match[1]) in unrecognised
+        if not after_unrecognised:
             problems.append(line)
     return problems
 

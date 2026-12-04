@@ -10,6 +10,7 @@ import pytest
 
 from mkvstub import MkvBuilder, codec
 from players import (
+    FFMPEG_UNRECOGNISED_CODEC_IDS,
     attachment_streams,
     ffmpeg_decode,
     ffmpeg_problems,
@@ -37,7 +38,8 @@ class Track:
 
     kind: Kind
     codec_id: str
-    ffprobe_codec: str
+    # None for codecs ffmpeg doesn't recognise.
+    ffprobe_codec: str | None
     language: str = "und"
     bcp47: str | None = None
     name: str | None = None
@@ -66,6 +68,11 @@ CASES = [
         id="srt",
         build=lambda: MkvBuilder().subtitle(codec=codec.SRT),
         tracks=[Track("subtitle", "S_TEXT/UTF8", "subrip")],
+    ),
+    Case(
+        id="webvtt",
+        build=lambda: MkvBuilder().subtitle(codec=codec.WEBVTT),
+        tracks=[Track("subtitle", "S_TEXT/WEBVTT", None)],
     ),
     Case(
         id="srt-everything",
@@ -128,6 +135,17 @@ CASES = [
 ]
 
 
+def unrecognised_streams(case: Case, info: dict[str, Any]) -> set[int]:
+    """Streams ffmpeg can't identify: attachments, and tracks whose codec ID
+    ffmpeg doesn't support. Tracks come first, in track order."""
+    tracks = {
+        index
+        for index, track in enumerate(case.tracks)
+        if track.codec_id in FFMPEG_UNRECOGNISED_CODEC_IDS
+    }
+    return tracks | attachment_streams(info)
+
+
 def is_attachment(stream: dict[str, Any]) -> bool:
     """Whether an ffprobe stream is an attachment. ffmpeg turns image
     attachments into cover-art video streams."""
@@ -151,7 +169,7 @@ def path(case: Case, tmp_path: Path) -> Path:
 
 def test_ffprobe(case: Case, path: Path) -> None:
     warnings, info = ffprobe(path)
-    assert ffmpeg_problems(warnings, attachment_streams(info)) == []
+    assert ffmpeg_problems(warnings, unrecognised_streams(case, info)) == []
     format_tags = info["format"].get("tags", {})
     assert format_tags.get("title") == case.title
     assert case.ffprobe_tags.items() <= format_tags.items()
@@ -162,7 +180,7 @@ def test_ffprobe(case: Case, path: Path) -> None:
     streams = [s for s in info["streams"] if not is_attachment(s)]
     assert len(streams) == len(case.tracks)
     for stream, track in zip(streams, case.tracks, strict=True):
-        assert stream["codec_name"] == track.ffprobe_codec
+        assert stream.get("codec_name") == track.ffprobe_codec
         tags = stream.get("tags", {})
         assert tags.get("language") in {track.language, track.bcp47}
         assert tags.get("title") == track.name
@@ -171,11 +189,11 @@ def test_ffprobe(case: Case, path: Path) -> None:
         assert stream["disposition"]["forced"] == int(track.forced)
 
 
-def test_ffmpeg_decodes(path: Path) -> None:
+def test_ffmpeg_decodes(case: Case, path: Path) -> None:
     _, info = ffprobe(path)
     run = ffmpeg_decode(path)
     assert run.returncode == 0
-    assert ffmpeg_problems(run.output, attachment_streams(info)) == []
+    assert ffmpeg_problems(run.output, unrecognised_streams(case, info)) == []
 
 
 def test_mkvmerge(case: Case, path: Path) -> None:
@@ -190,6 +208,9 @@ def test_mkvmerge(case: Case, path: Path) -> None:
     for found, track in zip(info["tracks"], case.tracks, strict=True):
         properties = found["properties"]
         assert properties["codec_id"] == track.codec_id
+        # mkvmerge names the codecs it recognises, and echoes the codec ID
+        # for those it doesn't.
+        assert found["codec"] != track.codec_id
         assert properties["language"] == track.language
         assert properties.get("language_ietf") == track.bcp47 or track.bcp47 is None
         assert properties.get("track_name") == track.name

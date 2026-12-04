@@ -2,6 +2,7 @@
 //! the single stub frame written for every track.
 
 mod srt;
+mod webvtt;
 
 use crate::{codec::Codec, resolve::Track};
 
@@ -30,6 +31,7 @@ pub(crate) trait CodecImpl {
 pub(crate) fn implementation(codec: Codec) -> Option<&'static dyn CodecImpl> {
     match codec {
         Codec::Srt => Some(&srt::Srt),
+        Codec::WebVtt => Some(&webvtt::WebVtt),
         _ => None,
     }
 }
