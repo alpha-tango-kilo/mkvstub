@@ -11,17 +11,24 @@ use crate::resolve::Track;
 /// WebVTT text subtitles.
 pub(crate) struct WebVtt;
 
+/// The smallest WebVTT file header: the signature line alone, without a
+/// line break, as mkvmerge writes it.
+const HEADER: &str = include_str!("../../assets/subtitles/header.vtt");
+
+/// The cue's text, which is all a Matroska block holds of a cue: one
+/// character, since ffmpeg drops empty subtitle packets.
+const CUE: &str = include_str!("../../assets/subtitles/cue.vtt");
+
 impl CodecImpl for WebVtt {
     /// The WebVTT file header: everything before the first cue.
     fn codec_private(&self, _track: &Track) -> Option<Vec<u8>> {
-        Some(b"WEBVTT".to_vec())
+        Some(HEADER.as_bytes().to_vec())
     }
 
-    /// A one-character cue lasting the whole file. In Matroska a block
-    /// holds only the cue's text.
+    /// One cue lasting the whole file.
     fn frames(&self, _track: &Track, duration: u64) -> Vec<Frame> {
         vec![Frame {
-            data: b".".to_vec(),
+            data: CUE.as_bytes().to_vec(),
             duration,
             keyframe: true,
         }]

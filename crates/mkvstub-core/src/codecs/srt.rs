@@ -7,12 +7,15 @@ use crate::resolve::Track;
 /// SubRip text subtitles.
 pub(crate) struct Srt;
 
+/// The cue's text: one character, since ffmpeg drops empty subtitle
+/// packets.
+const CUE: &str = include_str!("../../assets/subtitles/cue.srt");
+
 impl CodecImpl for Srt {
-    /// A one-character cue lasting the whole file. The text can't be
-    /// empty: ffmpeg drops empty subtitle packets.
+    /// One cue lasting the whole file.
     fn frames(&self, _track: &Track, duration: u64) -> Vec<Frame> {
         vec![Frame {
-            data: b".".to_vec(),
+            data: CUE.as_bytes().to_vec(),
             duration,
             keyframe: true,
         }]
