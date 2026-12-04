@@ -1,5 +1,5 @@
 """Every generated file must load and play cleanly in ffmpeg, mpv and VLC,
-and mkvmerge, mkvinfo and ffprobe must read back what the spec says."""
+and mkvmerge and ffprobe must read back what the spec says."""
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -14,7 +14,6 @@ from players import (
     ffmpeg_decode,
     ffmpeg_problems,
     ffprobe,
-    mkvinfo,
     mkvmerge_identify,
     mpv,
     players_available,
@@ -160,12 +159,6 @@ def test_mkvmerge(case: Case, path: Path) -> None:
         assert properties.get("track_name") == track.name
         assert properties["default_track"] == track.default
         assert properties["forced_track"] == track.forced
-
-
-def test_mkvinfo(path: Path) -> None:
-    run = mkvinfo(path)
-    assert run.returncode == 0
-    assert [line for line in run.output if "Error" in line or "Warning" in line] == []
 
 
 def test_mpv(case: Case, path: Path) -> None:

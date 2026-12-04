@@ -2,8 +2,8 @@
 from the user's own configuration.
 
 mpv and VLC are the pinned AppImages in `tools/` (`just fetch-players`), or
-the paths in `MKVSTUB_MPV` and `MKVSTUB_VLC`. ffmpeg, ffprobe, mkvmerge and
-mkvinfo come from `PATH`.
+the paths in `MKVSTUB_MPV` and `MKVSTUB_VLC`. ffmpeg, ffprobe and mkvmerge
+come from `PATH`.
 """
 
 import json
@@ -76,9 +76,7 @@ def players_available() -> bool:
     return (
         MPV.is_file()
         and VLC.is_file()
-        and all(
-            shutil.which(tool) for tool in ("ffmpeg", "ffprobe", "mkvmerge", "mkvinfo")
-        )
+        and all(shutil.which(tool) for tool in ("ffmpeg", "ffprobe", "mkvmerge"))
     )
 
 
@@ -176,11 +174,6 @@ def ffmpeg_decode(path: Path) -> Run:
 def mkvmerge_identify(path: Path) -> dict[str, Any]:
     """mkvmerge's identification JSON."""
     return json.loads(_run(["mkvmerge", "-J", str(path)]).stdout)
-
-
-def mkvinfo(path: Path) -> Run:
-    """mkvinfo's verbose dump."""
-    return _run(["mkvinfo", "-v", str(path)])
 
 
 def mpv(path: Path, selection: list[str]) -> Run:

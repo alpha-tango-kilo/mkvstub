@@ -38,7 +38,7 @@ test-rust:
 test-py: dev
     uv run pytest -m "not players"
 
-# Run generated files through mpv, VLC, ffmpeg and mkvinfo
+# Run generated files through mpv, VLC, ffmpeg and mkvmerge
 test-players: dev
     uv run pytest -m players
 
