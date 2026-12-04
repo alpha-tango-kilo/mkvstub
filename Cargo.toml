@@ -12,7 +12,10 @@ edition = "2024"
 rust-version = "1.85"
 
 [workspace.dependencies]
+indexmap = { version = "2", features = ["serde"] }
+serde = { version = "1", features = ["derive"] }
 thiserror = "2"
+toml = { version = "1.2", features = ["preserve_order"] }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
