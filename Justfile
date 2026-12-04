@@ -4,6 +4,10 @@ set shell := ["bash", "-euo", "pipefail", "-c"]
 default:
     @just --list
 
+# Download pinned mpv and VLC AppImages into tools/
+fetch-players:
+    scripts/fetch-players.sh
+
 # Point git at the repo's hooks (pre-commit runs `just lint`)
 install-hooks:
     git config core.hooksPath scripts/git-hooks
