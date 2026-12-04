@@ -365,6 +365,9 @@ mod tests {
     use super::*;
     use crate::{resolve::resolve, spec::Spec};
 
+    /// A small AVC track, which every file needs.
+    const VIDEO: &str = "[[video]]\ncodec = \"avc\"\nwidth = 16\nheight = 16\n";
+
     fn build(toml: &str) -> Vec<u8> {
         write(&resolve(&Spec::from_toml(toml).unwrap()).unwrap()).unwrap()
     }
@@ -384,8 +387,8 @@ mod tests {
     }
 
     #[test]
-    fn minimal_srt() {
-        let bytes = build("[[subtitle]]\ncodec = \"srt\"");
+    fn minimal() {
+        let bytes = build(VIDEO);
         insta::assert_snapshot!(format!(
             "{} bytes\n{}",
             bytes.len(),
@@ -394,23 +397,24 @@ mod tests {
     }
 
     #[test]
-    fn srt_with_everything() {
-        let bytes = build(
+    fn video_and_srt_with_everything() {
+        let bytes = build(&format!(
             r#"
             name = "Test file"
-            tags = { ARTIST = "x", "TITLE-jpn" = "t" }
+            tags = {{ ARTIST = "x", "TITLE-jpn" = "t" }}
+            {VIDEO}
             [[subtitle]]
             codec = "srt"
             name = "Dialogue"
             lang = "pt-BR"
             forced = true
             default = true
-            tags = { BPS = "0" }
+            tags = {{ BPS = "0" }}
             [[attachment]]
             name = "MyFont.ttf"
             content_type = "font/ttf"
             "#,
-        );
+        ));
         insta::assert_snapshot!(format!(
             "{} bytes\n{}",
             bytes.len(),
@@ -430,15 +434,16 @@ mod tests {
 
     #[test]
     fn output_is_deterministic() {
-        let toml = "tags = { A = \"b\" }\n[[subtitle]]\ncodec = \"srt\"";
-        assert_eq!(build(toml), build(toml));
+        let toml = format!(
+            "tags = {{ A = \"b\" }}\n{VIDEO}[[subtitle]]\ncodec = \"srt\""
+        );
+        assert_eq!(build(&toml), build(&toml));
     }
 
     #[test]
     fn unimplemented_codecs_are_errors() {
-        let file =
-            resolve(&Spec::from_toml("[[audio]]\ncodec = \"aac\"").unwrap())
-                .unwrap();
+        let toml = format!("{VIDEO}[[audio]]\ncodec = \"aac\"");
+        let file = resolve(&Spec::from_toml(&toml).unwrap()).unwrap();
         assert!(matches!(
             write(&file),
             Err(WriteError::NotImplemented(Codec::Aac))

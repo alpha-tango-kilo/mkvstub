@@ -45,23 +45,24 @@ type Tags = Mapping[str, str | Tag]
 class MkvBuilder:
     """Builds a minimal MKV file.
 
-    Tracks are numbered video first, then audio, then subtitles, whatever
-    order the methods are called in. Each method validates immediately, so
-    a bad value raises at the call that gave it.
+    Every file needs at least one video track. Tracks are numbered video
+    first, then audio, then subtitles, whatever order the methods are called
+    in. Each method validates immediately, so a bad value raises at the call
+    that gave it; a missing video track is reported by `build`.
     """
 
     def __init__(self, *, name: str | None = None, tags: Tags | None = None) -> None:
         """Start a file, optionally with a title and file-level tags."""
         self._spec: dict[str, Any] = _fields(name=name, tags=_tags(tags))
-        _core.validate(self._spec)
+        _core.validate(self._spec, complete=False)
 
     @classmethod
     def from_toml(cls, text: str) -> Self:
-        """A builder holding the spec in a TOML string, validated like the
-        builder methods."""
+        """A builder holding the spec in a TOML string. The spec must describe
+        a whole file, including its video track."""
         builder = cls()
         builder._spec = _core.from_toml(text)
-        _core.validate(builder._spec)
+        _core.validate(builder._spec, complete=True)
         return builder
 
     @classmethod
@@ -184,7 +185,9 @@ class MkvBuilder:
         """Append an entry, keeping the builder unchanged if it's invalid."""
         spec = copy.deepcopy(self._spec)
         spec.setdefault(kind, []).append(fields)
-        _core.validate(spec)
+        # Tracks are added one at a time, so the video track may still be
+        # missing; `build` checks for it.
+        _core.validate(spec, complete=False)
         self._spec = spec
         return self
 

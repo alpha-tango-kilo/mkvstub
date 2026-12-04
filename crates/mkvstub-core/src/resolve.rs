@@ -28,8 +28,8 @@ pub struct File {
     pub tracks: Vec<Track>,
     /// Attached files.
     pub attachments: Vec<Attachment>,
-    /// The video frame rate, shared by every video track; the default when
-    /// there are none. Every track lasts two frames at this rate.
+    /// The video frame rate, shared by every video track. Every track lasts
+    /// two frames at this rate.
     pub frame_rate: FrameRate,
 }
 
@@ -145,6 +145,9 @@ impl fmt::Display for TrackRef {
 /// A spec that can't be resolved.
 #[derive(Debug, Error)]
 pub enum ResolveError {
+    /// A file without a video track.
+    #[error("a file needs at least one video track")]
+    NoVideo,
     /// A codec in the wrong kind of track, e.g. Opus as video.
     #[error("{track}: {codec} is not a {} codec", track.kind)]
     WrongKind {
@@ -261,6 +264,24 @@ pub enum ResolveError {
 
 /// Applies defaults to a spec and validates it.
 pub fn resolve(spec: &Spec) -> Result<File, ResolveError> {
+    // Every track lasts two video frames, and mpv and VLC only play, and
+    // decode subtitles, alongside video.
+    if spec.video.is_empty() {
+        return Err(ResolveError::NoVideo);
+    }
+    resolve_parts(spec)
+}
+
+/// Validates a spec that may not be complete yet: everything [`resolve`]
+/// checks except that there's a video track. Builders use this as tracks
+/// are added one at a time.
+pub fn check(spec: &Spec) -> Result<(), ResolveError> {
+    resolve_parts(spec).map(drop)
+}
+
+/// Applies defaults and validates everything but the video requirement.
+/// Without video, the default frame rate stands in.
+fn resolve_parts(spec: &Spec) -> Result<File, ResolveError> {
     let tags = tags::resolve(&spec.tags)
         .map_err(|source| ResolveError::FileTags { source })?;
     let mut tracks = Vec::new();
@@ -522,6 +543,19 @@ mod tests {
     }
 
     #[test]
+    fn a_video_track_is_required() {
+        let spec = Spec::from_toml("[[subtitle]]\ncodec = \"srt\"").unwrap();
+        let err = resolve(&spec).unwrap_err();
+        assert_eq!(err.to_string(), "a file needs at least one video track");
+        // `check` validates the rest of an incomplete spec.
+        check(&spec).unwrap();
+        let spec =
+            Spec::from_toml("[[subtitle]]\ncodec = \"srt\"\nlang = \"qqq\"")
+                .unwrap();
+        assert!(matches!(check(&spec), Err(ResolveError::Language { .. })));
+    }
+
+    #[test]
     fn spec_example_with_defaults() {
         let file = resolved(
             r#"
@@ -585,22 +619,28 @@ mod tests {
 
     #[test]
     fn layout_and_channels() {
-        let layout = |toml: &str| match &resolved(toml).tracks[0].params {
+        let layout = |toml: &str| match &resolved(toml).tracks[1].params {
             Params::Audio(audio) => audio.layout,
             other => panic!("{other:?}"),
         };
         assert_eq!(
-            layout("[[audio]]\ncodec = \"ac3\"\nchannels = 6"),
+            layout(
+                "[[video]]\ncodec = \"avc\"\n[[audio]]\ncodec = \
+                 \"ac3\"\nchannels = 6"
+            ),
             ChannelLayout::FivePointOne
         );
         assert_eq!(
-            layout("[[audio]]\ncodec = \"ac3\"\nchannel_layout = \"3.0\""),
+            layout(
+                "[[video]]\ncodec = \"avc\"\n[[audio]]\ncodec = \
+                 \"ac3\"\nchannel_layout = \"3.0\""
+            ),
             ChannelLayout::Surround
         );
         assert_eq!(
             layout(
-                "[[audio]]\ncodec = \"ac3\"\nchannels = 3\nchannel_layout = \
-                 \"3.0\""
+                "[[video]]\ncodec = \"avc\"\n[[audio]]\ncodec = \
+                 \"ac3\"\nchannels = 3\nchannel_layout = \"3.0\""
             ),
             ChannelLayout::Surround
         );
@@ -609,8 +649,8 @@ mod tests {
     #[test]
     fn layout_mismatch_is_an_error() {
         let err = error(
-            "[[audio]]\ncodec = \"ac3\"\nchannels = 2\nchannel_layout = \
-             \"5.1\"",
+            "[[video]]\ncodec = \"avc\"\n[[audio]]\ncodec = \"ac3\"\nchannels \
+             = 2\nchannel_layout = \"5.1\"",
         );
         assert_eq!(
             err.to_string(),
@@ -622,7 +662,8 @@ mod tests {
     fn unusual_channel_counts_are_errors() {
         for channels in [0, 9] {
             let err = error(&format!(
-                "[[audio]]\ncodec = \"ac3\"\nchannels = {channels}"
+                "[[video]]\ncodec = \"avc\"\n[[audio]]\ncodec = \
+                 \"ac3\"\nchannels = {channels}"
             ));
             assert!(matches!(err, ResolveError::Channels { .. }), "{err}");
         }
@@ -643,7 +684,13 @@ mod tests {
             ("audio", "truehd"),
             ("audio", "atmos"),
         ] {
-            let err = error(&format!("[[{kind}]]\ncodec = \"{codec}\""));
+            // Audio needs a video track alongside it.
+            let video = if kind == "audio" {
+                "[[video]]\ncodec = \"avc\"\n"
+            } else {
+                ""
+            };
+            let err = error(&format!("{video}[[{kind}]]\ncodec = \"{codec}\""));
             assert_eq!(
                 err.to_string(),
                 format!("{kind} track 1: {codec} is not supported")
@@ -654,18 +701,21 @@ mod tests {
     #[test]
     fn invalid_languages_name_the_track() {
         let err = error(
-            "[[audio]]\ncodec = \"aac\"\n[[audio]]\ncodec = \"aac\"\nlang = \
-             \"qqq\"",
+            "[[video]]\ncodec = \"avc\"\n[[audio]]\ncodec = \
+             \"aac\"\n[[audio]]\ncodec = \"aac\"\nlang = \"qqq\"",
         );
         assert_eq!(err.to_string(), "audio track 2: invalid language");
     }
 
     #[test]
     fn tag_errors_say_where_they_are() {
-        let err = error("tags = { \"X-jp\" = \"y\" }");
-        assert!(matches!(err, ResolveError::FileTags { .. }), "{err}");
         let err =
-            error("[[subtitle]]\ncodec = \"srt\"\ntags = { \"-X\" = \"y\" }");
+            error("tags = { \"X-jp\" = \"y\" }\n[[video]]\ncodec = \"avc\"\n");
+        assert!(matches!(err, ResolveError::FileTags { .. }), "{err}");
+        let err = error(
+            "[[video]]\ncodec = \"avc\"\n[[subtitle]]\ncodec = \"srt\"\ntags \
+             = { \"-X\" = \"y\" }",
+        );
         assert_eq!(err.to_string(), "subtitle track 1: invalid tags");
     }
 
@@ -697,7 +747,11 @@ mod tests {
             }
         );
         assert_eq!(
-            codec_params("[[subtitle]]\ncodec = \"srt\""),
+            resolved(
+                "[[video]]\ncodec = \"avc\"\n[[subtitle]]\ncodec = \"srt\""
+            )
+            .tracks[1]
+                .codec_params,
             CodecParams::None
         );
     }
@@ -724,7 +778,7 @@ mod tests {
     #[test]
     fn frame_rate_is_shared_by_video_tracks() {
         assert_eq!(
-            resolved("[[subtitle]]\ncodec = \"srt\"").frame_rate,
+            resolved("[[video]]\ncodec = \"avc\"\n").frame_rate,
             FrameRate::NTSC_FILM
         );
         let file = resolved(

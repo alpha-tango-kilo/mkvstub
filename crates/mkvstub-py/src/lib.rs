@@ -7,7 +7,7 @@ use std::error::Error;
 
 use mkvstub_core::{
     BuildError,
-    resolve::{ResolveError, resolve},
+    resolve::{ResolveError, check, resolve},
     spec::Spec,
 };
 use pyo3::{
@@ -61,12 +61,17 @@ fn spec(dict: &Bound<'_, PyAny>) -> PyResult<Spec> {
         .map_err(|err| MkvstubError::new_err(format!("invalid spec: {err}")))
 }
 
-/// Checks a spec dict without building it.
+/// Checks a spec dict without building it. An incomplete spec, one still
+/// missing its video track, passes unless `complete` is set.
 #[pyfunction]
-fn validate(spec_dict: &Bound<'_, PyAny>) -> PyResult<()> {
-    resolve(&spec(spec_dict)?)
-        .map(drop)
-        .map_err(|err| resolve_err(&err))
+fn validate(spec_dict: &Bound<'_, PyAny>, complete: bool) -> PyResult<()> {
+    let spec = spec(spec_dict)?;
+    let result = if complete {
+        resolve(&spec).map(drop)
+    } else {
+        check(&spec)
+    };
+    result.map_err(|err| resolve_err(&err))
 }
 
 /// Builds the MKV file a spec dict describes.

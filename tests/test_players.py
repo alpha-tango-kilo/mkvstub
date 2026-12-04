@@ -67,6 +67,14 @@ class Case:
     attachments: list[tuple[str, str]] = field(default_factory=list)
 
 
+def video() -> MkvBuilder:
+    """A builder with a small video track, which every file needs."""
+    return MkvBuilder().video(codec=codec.AVC, width=16, height=16)
+
+
+# How that video track reads back.
+VIDEO = Track("video", "V_MPEG4/ISO/AVC", "h264", default=True)
+
 CASES = [
     Case(
         id="avc",
@@ -169,13 +177,13 @@ CASES = [
     ),
     Case(
         id="srt",
-        build=lambda: MkvBuilder().subtitle(codec=codec.SRT),
-        tracks=[Track("subtitle", "S_TEXT/UTF8", "subrip")],
+        build=lambda: video().subtitle(codec=codec.SRT),
+        tracks=[VIDEO, Track("subtitle", "S_TEXT/UTF8", "subrip")],
     ),
     Case(
         id="webvtt",
-        build=lambda: MkvBuilder().subtitle(codec=codec.WEBVTT),
-        tracks=[Track("subtitle", "S_TEXT/WEBVTT", None)],
+        build=lambda: video().subtitle(codec=codec.WEBVTT),
+        tracks=[VIDEO, Track("subtitle", "S_TEXT/WEBVTT", None)],
     ),
     Case(
         id="srt-everything",
@@ -184,6 +192,7 @@ CASES = [
                 name="Test file",
                 tags={"ARTIST-eng": "x", "TITLE-jpn": "t", "COMMENT": "c"},
             )
+            .video(codec=codec.AVC, width=16, height=16)
             .subtitle(
                 codec=codec.SRT,
                 name="Dialogue",
@@ -195,6 +204,7 @@ CASES = [
             .attachment(name="MyFont.ttf", content_type="font/ttf")
         ),
         tracks=[
+            VIDEO,
             Track(
                 "subtitle",
                 "S_TEXT/UTF8",
@@ -205,7 +215,7 @@ CASES = [
                 default=True,
                 forced=True,
                 ffprobe_tags={"BPS": "0"},
-            )
+            ),
         ],
         title="Test file",
         ffprobe_tags={"ARTIST-eng": "x", "TITLE-jpn": "t", "COMMENT": "c"},
@@ -214,7 +224,7 @@ CASES = [
     Case(
         id="attachments",
         build=lambda: (
-            MkvBuilder()
+            video()
             .subtitle(codec=codec.SRT)
             .attachment(name="cover.png", content_type="image/png")
             .attachment(name="cover.jpg", content_type="image/jpeg")
@@ -225,7 +235,7 @@ CASES = [
             .attachment(name="photo.png", content_type="image/png")
             .attachment(name="font.ttf", content_type="font/ttf")
         ),
-        tracks=[Track("subtitle", "S_TEXT/UTF8", "subrip")],
+        tracks=[VIDEO, Track("subtitle", "S_TEXT/UTF8", "subrip")],
         attachments=[
             ("cover.png", "image/png"),
             ("cover.jpg", "image/jpeg"),
@@ -356,14 +366,13 @@ def test_mkvmerge(case: Case, path: Path) -> None:
 
 
 def test_mpv(case: Case, path: Path) -> None:
-    has_audio_or_video = any(track.kind != "subtitle" for track in case.tracks)
     numbers: dict[Kind, int] = {"video": 0, "audio": 0, "subtitle": 0}
     for track in case.tracks:
         numbers[track.kind] += 1
         selection = {"video": "no", "audio": "no", "subtitle": "no"}
         selection[track.kind] = str(numbers[track.kind])
-        if track.kind == "subtitle" and has_audio_or_video:
-            # Play subtitles over video, so mpv decodes them.
+        if track.kind == "subtitle":
+            # Play subtitles over the video, so mpv decodes them.
             selection["video"] = "auto"
         run = mpv(
             path,
@@ -373,15 +382,7 @@ def test_mpv(case: Case, path: Path) -> None:
                 f"--sid={selection['subtitle']}",
             ],
         )
-        if has_audio_or_video:
-            assert (run.returncode, run.output) == (0, [])
-        else:
-            # mpv won't play a file with only subtitles. This case goes away
-            # once every file must have a video track.
-            assert (run.returncode, run.output) == (
-                2,
-                ["No video or audio streams selected."],
-            )
+        assert (run.returncode, run.output) == (0, [])
 
 
 def test_vlc(path: Path) -> None:

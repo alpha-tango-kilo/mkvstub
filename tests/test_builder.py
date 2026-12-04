@@ -21,14 +21,38 @@ from mkvstub import (
 EBML_MAGIC = bytes.fromhex("1a45dfa3")
 
 
+# A small video track, which every file needs, in TOML.
+VIDEO_TOML = '[[video]]\ncodec = "avc"\nwidth = 16\nheight = 16\n'
+
+
+def video() -> MkvBuilder:
+    """A builder with a small video track, which every file needs."""
+    return MkvBuilder().video(codec=codec.AVC, width=16, height=16)
+
+
 def srt_file() -> MkvBuilder:
-    return MkvBuilder(name="Test file", tags={"ENCODER": "x"}).subtitle(
-        codec=codec.SRT, name="Dialogue", lang="enm", forced=True
+    return (
+        MkvBuilder(name="Test file", tags={"ENCODER": "x"})
+        .video(codec=codec.AVC, width=16, height=16)
+        .subtitle(codec=codec.SRT, name="Dialogue", lang="enm", forced=True)
     )
 
 
 def test_builds_an_mkv() -> None:
-    assert MkvBuilder().subtitle(codec=codec.SRT).build().startswith(EBML_MAGIC)
+    assert video().build().startswith(EBML_MAGIC)
+
+
+def test_build_needs_a_video_track() -> None:
+    # Tracks can be added in any order, so the builder accepts a file without
+    # video until it's built.
+    builder = MkvBuilder().subtitle(codec=codec.SRT)
+    with pytest.raises(MkvstubError, match="a file needs at least one video track"):
+        builder.build()
+
+
+def test_toml_needs_a_video_track() -> None:
+    with pytest.raises(MkvstubError, match="a file needs at least one video track"):
+        MkvBuilder.from_toml('[[subtitle]]\ncodec = "srt"\n')
 
 
 def test_output_is_deterministic() -> None:
@@ -36,9 +60,10 @@ def test_output_is_deterministic() -> None:
 
 
 def test_builder_and_toml_build_the_same_bytes() -> None:
-    toml = """
+    toml = f"""
         name = "Test file"
-        tags = { ENCODER = "x" }
+        tags = {{ ENCODER = "x" }}
+        {VIDEO_TOML}
         [[subtitle]]
         codec = "srt"
         name = "Dialogue"
@@ -60,11 +85,8 @@ def test_to_toml_leaves_out_defaults() -> None:
 
 def test_from_file(tmp_path: Path) -> None:
     path = tmp_path / "spec.toml"
-    path.write_text('[[subtitle]]\ncodec = "srt"\n', encoding="utf-8")
-    assert (
-        MkvBuilder.from_file(path).build()
-        == MkvBuilder().subtitle(codec=codec.SRT).build()
-    )
+    path.write_text(VIDEO_TOML, encoding="utf-8")
+    assert MkvBuilder.from_file(path).build() == video().build()
 
 
 @pytest.mark.parametrize(
@@ -142,7 +164,7 @@ def test_invalid_toml_raises() -> None:
 
 
 def test_tempfile_is_deleted_on_exit() -> None:
-    builder = MkvBuilder().subtitle(codec=codec.SRT)
+    builder = video()
     with builder.tempfile() as path:
         assert path.suffix == ".mkv"
         assert path.read_bytes() == builder.build()
