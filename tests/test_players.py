@@ -181,6 +181,87 @@ CASES = [
         tracks=[VIDEO, Track("subtitle", "S_TEXT/UTF8", "subrip")],
     ),
     Case(
+        id="opus-mono",
+        build=lambda: video().audio(codec=codec.OPUS, channels=1),
+        tracks=[
+            VIDEO,
+            Track("audio", "A_OPUS", "opus", ffprobe_fields={"channels": 1}),
+        ],
+    ),
+    Case(
+        id="opus-stereo",
+        build=lambda: video().audio(codec=codec.OPUS),
+        tracks=[
+            VIDEO,
+            Track("audio", "A_OPUS", "opus", ffprobe_fields={"channels": 2}),
+        ],
+    ),
+    Case(
+        id="opus-3.0",
+        build=lambda: video().audio(codec=codec.OPUS, channel_layout="3.0"),
+        tracks=[
+            VIDEO,
+            Track(
+                "audio",
+                "A_OPUS",
+                "opus",
+                ffprobe_fields={"channels": 3, "channel_layout": "3.0"},
+            ),
+        ],
+    ),
+    Case(
+        id="opus-5.0",
+        build=lambda: video().audio(codec=codec.OPUS, channel_layout="5.0"),
+        tracks=[
+            VIDEO,
+            Track(
+                "audio",
+                "A_OPUS",
+                "opus",
+                ffprobe_fields={"channels": 5, "channel_layout": "5.0"},
+            ),
+        ],
+    ),
+    Case(
+        id="opus-5.1",
+        build=lambda: video().audio(codec=codec.OPUS, channel_layout="5.1"),
+        tracks=[
+            VIDEO,
+            Track(
+                "audio",
+                "A_OPUS",
+                "opus",
+                ffprobe_fields={"channels": 6, "channel_layout": "5.1"},
+            ),
+        ],
+    ),
+    Case(
+        id="opus-6.1",
+        build=lambda: video().audio(codec=codec.OPUS, channel_layout="6.1"),
+        tracks=[
+            VIDEO,
+            Track(
+                "audio",
+                "A_OPUS",
+                "opus",
+                ffprobe_fields={"channels": 7, "channel_layout": "6.1"},
+            ),
+        ],
+    ),
+    Case(
+        id="opus-7.1",
+        build=lambda: video().audio(codec=codec.OPUS, channel_layout="7.1"),
+        tracks=[
+            VIDEO,
+            Track(
+                "audio",
+                "A_OPUS",
+                "opus",
+                ffprobe_fields={"channels": 8, "channel_layout": "7.1"},
+            ),
+        ],
+    ),
+    Case(
         id="ass",
         build=lambda: video().subtitle(codec=codec.ASS),
         tracks=[VIDEO, Track("subtitle", "S_TEXT/ASS", "ass")],

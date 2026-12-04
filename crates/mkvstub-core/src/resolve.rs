@@ -10,7 +10,7 @@ use thiserror::Error;
 
 use crate::{
     codec::{Codec, TrackKind},
-    defaults,
+    codecs, defaults,
     lang::{Language, LanguageError},
     params::{CodecParams, UnknownParam},
     spec::{self, ChannelLayout, ColourSpace, ColourTransfer, FrameRate, Spec},
@@ -238,13 +238,25 @@ pub enum ResolveError {
         /// The track's codec.
         codec: Codec,
     },
-    /// A channel count no layout covers.
-    #[error("{track}: {channels} channels is not supported (1 to 8)")]
+    /// A channel count the codec has no layout for.
+    #[error("{track}: {codec} has no channel layout with {channels} channels")]
     Channels {
         /// The track.
         track: TrackRef,
+        /// The track's codec.
+        codec: Codec,
         /// The count given.
         channels: u8,
+    },
+    /// A channel layout the codec can't carry.
+    #[error("{track}: {codec} can't carry channel layout {}", layout.name())]
+    Layout {
+        /// The track.
+        track: TrackRef,
+        /// The track's codec.
+        codec: Codec,
+        /// The layout given.
+        layout: ChannelLayout,
     },
     /// A channel count that contradicts the layout.
     #[error(
@@ -508,6 +520,8 @@ fn resolve_audio(
     track: TrackRef,
     audio: &spec::Audio,
 ) -> Result<Audio, ResolveError> {
+    let supported = codecs::implementation(audio.codec)
+        .map_or(&ChannelLayout::ALL[..], |codec| codec.channel_layouts());
     let layout = match (audio.channels, audio.channel_layout) {
         (Some(channels), Some(layout)) if layout.channels() != channels => {
             return Err(ResolveError::LayoutMismatch {
@@ -516,11 +530,31 @@ fn resolve_audio(
                 channels,
             });
         },
+        (_, Some(layout)) if !supported.contains(&layout) => {
+            return Err(ResolveError::Layout {
+                track,
+                codec: audio.codec,
+                layout,
+            });
+        },
         (_, Some(layout)) => layout,
         (channels, None) => {
             let channels = channels.unwrap_or(defaults::CHANNELS);
+            // The usual layout for the count, if the codec can carry it;
+            // otherwise the codec's own layout with that many channels.
             ChannelLayout::for_channels(channels)
-                .ok_or(ResolveError::Channels { track, channels })?
+                .filter(|layout| supported.contains(layout))
+                .or_else(|| {
+                    supported
+                        .iter()
+                        .copied()
+                        .find(|layout| layout.channels() == channels)
+                })
+                .ok_or(ResolveError::Channels {
+                    track,
+                    codec: audio.codec,
+                    channels,
+                })?
         },
     };
     Ok(Audio {
@@ -667,6 +701,39 @@ mod tests {
             ));
             assert!(matches!(err, ResolveError::Channels { .. }), "{err}");
         }
+    }
+
+    #[test]
+    fn layouts_must_suit_the_codec() {
+        let err = error(
+            "[[video]]\ncodec = \"avc\"\n[[audio]]\ncodec = \
+             \"opus\"\nchannel_layout = \"2.1\"",
+        );
+        assert_eq!(
+            err.to_string(),
+            "audio track 1: opus can't carry channel layout 2.1"
+        );
+        let err = error(
+            "[[video]]\ncodec = \"avc\"\n[[audio]]\ncodec = \
+             \"opus\"\nchannels = 4",
+        );
+        assert_eq!(
+            err.to_string(),
+            "audio track 1: opus has no channel layout with 4 channels"
+        );
+    }
+
+    #[test]
+    fn channel_counts_take_the_codecs_layout() {
+        // The usual 3-channel layout is 2.1, which Opus can't carry.
+        let file = resolved(
+            "[[video]]\ncodec = \"avc\"\n[[audio]]\ncodec = \
+             \"opus\"\nchannels = 3",
+        );
+        let Params::Audio(audio) = &file.tracks[1].params else {
+            panic!("expected audio");
+        };
+        assert_eq!(audio.layout, ChannelLayout::Surround);
     }
 
     #[test]

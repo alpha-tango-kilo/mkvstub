@@ -4,12 +4,13 @@
 mod ass;
 mod avc;
 mod bits;
+mod opus;
 mod pgs;
 mod srt;
 mod vobsub;
 mod webvtt;
 
-use crate::{codec::Codec, resolve::Track};
+use crate::{codec::Codec, resolve::Track, spec::ChannelLayout};
 
 /// A frame written for a track.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -25,6 +26,12 @@ pub(crate) struct Frame {
 
 /// What a codec contributes to a file.
 pub(crate) trait CodecImpl {
+    /// The channel layouts an audio codec can carry. The first with a given
+    /// channel count is used when only the count is given.
+    fn channel_layouts(&self) -> &'static [ChannelLayout] {
+        &ChannelLayout::ALL
+    }
+
     /// The `CodecPrivate` data, if the codec needs any.
     fn codec_private(&self, _track: &Track) -> Option<Vec<u8>> {
         None
@@ -42,6 +49,7 @@ pub(crate) fn implementation(codec: Codec) -> Option<&'static dyn CodecImpl> {
     match codec {
         Codec::Ass => Some(&ass::Ass),
         Codec::Avc => Some(&avc::Avc),
+        Codec::Opus => Some(&opus::Opus),
         Codec::Pgs => Some(&pgs::Pgs),
         Codec::Srt => Some(&srt::Srt),
         Codec::VobSub => Some(&vobsub::VobSub),

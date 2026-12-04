@@ -205,6 +205,18 @@ def mpv(path: Path, selection: list[str]) -> Run:
             [
                 str(MPV),
                 "--no-config",
+                # mpv's built-in scripts hook into loading and unloading. With
+                # files this short one can be removed mid-hook, and mpv logs
+                # "client removed during hook handling".
+                "--load-auto-profiles=no",
+                "--osc=no",
+                "--ytdl=no",
+                "--load-stats-overlay=no",
+                "--load-console=no",
+                "--load-select=no",
+                "--load-positioning=no",
+                "--load-commands=no",
+                "--load-context-menu=no",
                 "--vo=null",
                 "--ao=null",
                 "--no-msg-color",

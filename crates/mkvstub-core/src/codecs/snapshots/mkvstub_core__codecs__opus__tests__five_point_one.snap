@@ -1,0 +1,5 @@
+---
+source: crates/mkvstub-core/src/codecs/opus.rs
+expression: hex(&Opus.codec_private(&track).unwrap())
+---
+4f 70 75 73 48 65 61 64 01 06 00 00 80 bb 00 00 00 00 01 04 02 00 04 01 02 03 05

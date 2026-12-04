@@ -202,6 +202,9 @@ pub struct Attachment {
 }
 
 /// An audio channel layout, named by its speaker counts.
+///
+/// Each is the ffmpeg channel layout of the same name: `4.0`, for example,
+/// is left, right, centre and back centre.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ChannelLayout {
     /// Mono.
@@ -234,6 +237,19 @@ pub enum ChannelLayout {
 }
 
 impl ChannelLayout {
+    /// Every layout.
+    pub const ALL: [Self; 9] = [
+        Self::Mono,
+        Self::Stereo,
+        Self::Stereo1,
+        Self::Surround,
+        Self::Quad,
+        Self::Five,
+        Self::FivePointOne,
+        Self::SixPointOne,
+        Self::SevenPointOne,
+    ];
+
     /// The spec name, e.g. `5.1`.
     pub const fn name(self) -> &'static str {
         match self {
