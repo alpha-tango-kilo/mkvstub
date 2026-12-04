@@ -181,6 +181,11 @@ CASES = [
         tracks=[VIDEO, Track("subtitle", "S_TEXT/UTF8", "subrip")],
     ),
     Case(
+        id="ass",
+        build=lambda: video().subtitle(codec=codec.ASS),
+        tracks=[VIDEO, Track("subtitle", "S_TEXT/ASS", "ass")],
+    ),
+    Case(
         id="webvtt",
         build=lambda: video().subtitle(codec=codec.WEBVTT),
         tracks=[VIDEO, Track("subtitle", "S_TEXT/WEBVTT", None)],

@@ -1,6 +1,7 @@
 //! Per-codec implementations: the codec configuration (`CodecPrivate`) and
 //! the stub frames written for every track.
 
+mod ass;
 mod avc;
 mod bits;
 mod srt;
@@ -37,6 +38,7 @@ pub(crate) trait CodecImpl {
 /// The implementation for a codec, if mkvstub has one yet.
 pub(crate) fn implementation(codec: Codec) -> Option<&'static dyn CodecImpl> {
     match codec {
+        Codec::Ass => Some(&ass::Ass),
         Codec::Avc => Some(&avc::Avc),
         Codec::Srt => Some(&srt::Srt),
         Codec::WebVtt => Some(&webvtt::WebVtt),
