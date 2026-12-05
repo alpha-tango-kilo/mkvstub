@@ -643,6 +643,49 @@ pub enum ColourTransfer {
     Hlg,
 }
 
+impl ColourSpace {
+    /// The matrix coefficients code (ITU-T H.273), as Matroska's
+    /// `MatrixCoefficients` stores it.
+    pub const fn matrix_coefficients(self) -> u8 {
+        match self {
+            Self::Rgb => 0,
+            Self::Bt709 => 1,
+            Self::Yuv => 2,
+            Self::Bt601 => 6,
+            Self::Bt2020nc => 9,
+            Self::Bt2020c => 10,
+        }
+    }
+
+    /// The colour primaries code (ITU-T H.273) that goes with the matrix,
+    /// for the colour spaces a standard defines both for.
+    pub const fn primaries(self) -> Option<u8> {
+        match self {
+            Self::Yuv | Self::Rgb => None,
+            Self::Bt709 => Some(1),
+            Self::Bt601 => Some(6),
+            Self::Bt2020nc | Self::Bt2020c => Some(9),
+        }
+    }
+}
+
+impl ColourTransfer {
+    /// The transfer characteristics code (ITU-T H.273), as Matroska's
+    /// `TransferCharacteristics` stores it.
+    pub const fn transfer_characteristics(self) -> u8 {
+        match self {
+            Self::Bt709 => 1,
+            Self::Bt601 => 6,
+            Self::Linear => 8,
+            Self::Srgb => 13,
+            Self::Bt2020_10 => 14,
+            Self::Bt2020_12 => 15,
+            Self::Pq => 16,
+            Self::Hlg => 18,
+        }
+    }
+}
+
 impl Spec {
     /// Parses a TOML spec.
     pub fn from_toml(text: &str) -> Result<Self, toml::de::Error> {

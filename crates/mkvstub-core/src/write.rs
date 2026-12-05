@@ -25,7 +25,8 @@ use crate::{
     attachments,
     codecs::{self, Frame},
     dolby_vision,
-    resolve::{Attachment, File, Params, Track},
+    resolve::{Attachment, File, Params, Track, Video},
+    spec::ColourSpace,
     tags::Tag,
 };
 
@@ -268,10 +269,12 @@ fn track_entry(
     let mut entry: Vec<_> = entry.into_iter().map(Element::Tag).collect();
     match &track.params {
         Params::Video(video) => {
-            entry.push(Element::Tag(MatroskaSpec::Video(Master::Full(vec![
+            let mut fields = vec![
                 MatroskaSpec::PixelWidth(video.width.into()),
                 MatroskaSpec::PixelHeight(video.height.into()),
-            ]))));
+            ];
+            fields.extend(colour(video));
+            entry.push(Element::Tag(MatroskaSpec::Video(Master::Full(fields))));
             if let Some(profile) = video.dv_profile {
                 entry.push(Element::Tag(MatroskaSpec::BlockAdditionMapping(
                     Master::Full(vec![
@@ -300,6 +303,27 @@ fn track_entry(
         Params::Subtitle => {},
     }
     Element::Master(MatroskaSpec::TrackEntry, entry)
+}
+
+/// The video's `Colour`, if anything differs from Matroska's defaults
+/// (every value unspecified).
+fn colour(video: &Video) -> Option<MatroskaSpec> {
+    let space = video.colour_space;
+    let mut colour = Vec::new();
+    if space != ColourSpace::Yuv {
+        colour.push(MatroskaSpec::MatrixCoefficients(
+            space.matrix_coefficients().into(),
+        ));
+    }
+    if let Some(transfer) = video.colour_transfer {
+        colour.push(MatroskaSpec::TransferCharacteristics(
+            transfer.transfer_characteristics().into(),
+        ));
+    }
+    if let Some(primaries) = space.primaries() {
+        colour.push(MatroskaSpec::Primaries(primaries.into()));
+    }
+    (!colour.is_empty()).then_some(MatroskaSpec::Colour(Master::Full(colour)))
 }
 
 /// A block holding one frame, at a timestamp relative to the cluster.
@@ -381,7 +405,10 @@ fn attached_file(attachment: &Attachment) -> MatroskaSpec {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{resolve::resolve, spec::Spec};
+    use crate::{
+        resolve::resolve,
+        spec::{ColourTransfer, Spec},
+    };
 
     /// A small AVC track, which every file needs.
     const VIDEO: &str = "[[video]]\ncodec = \"avc\"\nwidth = 16\nheight = 16\n";
@@ -456,6 +483,38 @@ mod tests {
             "tags = {{ A = \"b\" }}\n{VIDEO}[[subtitle]]\ncodec = \"srt\""
         );
         assert_eq!(build(&toml), build(&toml));
+    }
+
+    #[test]
+    fn colour_is_written_only_when_given() {
+        let colour = |colour_space, colour_transfer| {
+            colour(&Video {
+                colour_space,
+                colour_transfer,
+                ..Video::default()
+            })
+        };
+        assert_eq!(colour(ColourSpace::Yuv, None), None);
+        assert_eq!(
+            colour(ColourSpace::Rgb, None),
+            Some(MatroskaSpec::Colour(Master::Full(vec![
+                MatroskaSpec::MatrixCoefficients(0)
+            ])))
+        );
+        assert_eq!(
+            colour(ColourSpace::Yuv, Some(ColourTransfer::Srgb)),
+            Some(MatroskaSpec::Colour(Master::Full(vec![
+                MatroskaSpec::TransferCharacteristics(13)
+            ])))
+        );
+        assert_eq!(
+            colour(ColourSpace::Bt2020nc, Some(ColourTransfer::Pq)),
+            Some(MatroskaSpec::Colour(Master::Full(vec![
+                MatroskaSpec::MatrixCoefficients(9),
+                MatroskaSpec::TransferCharacteristics(16),
+                MatroskaSpec::Primaries(9),
+            ])))
+        );
     }
 
     #[test]

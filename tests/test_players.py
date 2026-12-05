@@ -9,7 +9,7 @@ from typing import Any, Literal
 import pytest
 
 from mkvstub import FPS_59_94, MkvBuilder, codec
-from mkvstub.builder import ChannelLayout
+from mkvstub.builder import ChannelLayout, ColourSpace, ColourTransfer
 from players import (
     FFMPEG_UNRECOGNISED_CODEC_IDS,
     attachment_streams,
@@ -154,7 +154,79 @@ def audio_cases(
     ]
 
 
+# Each colour space's ffprobe name, its matrix coefficients and primaries
+# (ITU-T H.273) as mkvmerge reports them, and its primaries' ffprobe name.
+COLOUR_SPACES: dict[ColourSpace, tuple[str, int, int | None, str | None]] = {
+    "rgb": ("gbr", 0, None, None),
+    "bt709": ("bt709", 1, 1, "bt709"),
+    "bt601": ("smpte170m", 6, 6, "smpte170m"),
+    "bt2020nc": ("bt2020nc", 9, 9, "bt2020"),
+    "bt2020c": ("bt2020c", 10, 9, "bt2020"),
+}
+
+# Each colour transfer's ffprobe name and transfer characteristics.
+COLOUR_TRANSFERS: dict[ColourTransfer, tuple[str, int]] = {
+    "bt709": ("bt709", 1),
+    "bt601": ("smpte170m", 6),
+    "linear": ("linear", 8),
+    "srgb": ("iec61966-2-1", 13),
+    "bt2020-10": ("bt2020-10", 14),
+    "bt2020-12": ("bt2020-12", 15),
+    "pq": ("smpte2084", 16),
+    "hlg": ("arib-std-b67", 18),
+}
+
+
+def colour_case(
+    spec_codec: codec.VideoCodec,
+    codec_id: str,
+    ffprobe_codec: str,
+    colour_space: ColourSpace,
+    colour_transfer: ColourTransfer,
+) -> Case:
+    """A file with one video track in a colour space and transfer."""
+    space, matrix, primaries, primaries_name = COLOUR_SPACES[colour_space]
+    transfer, transfer_code = COLOUR_TRANSFERS[colour_transfer]
+    return Case(
+        id=f"{spec_codec.spec_name}-{colour_space}-{colour_transfer}",
+        build=lambda: MkvBuilder().video(
+            codec=spec_codec,
+            width=16,
+            height=16,
+            colour_space=colour_space,
+            colour_transfer=colour_transfer,
+        ),
+        tracks=[
+            Track(
+                "video",
+                codec_id,
+                ffprobe_codec,
+                default=True,
+                ffprobe_fields={
+                    "color_space": space,
+                    "color_transfer": transfer,
+                    "color_primaries": primaries_name,
+                },
+                mkvmerge_fields={
+                    "color_matrix_coefficients": matrix,
+                    "color_transfer_characteristics": transfer_code,
+                    "color_primaries": primaries,
+                },
+            )
+        ],
+    )
+
+
 CASES = [
+    # Every colour space and transfer, spread over the video codecs.
+    colour_case(codec.AVC, "V_MPEG4/ISO/AVC", "h264", "bt709", "bt709"),
+    colour_case(codec.AVC, "V_MPEG4/ISO/AVC", "h264", "rgb", "srgb"),
+    colour_case(codec.HEVC, "V_MPEGH/ISO/HEVC", "hevc", "bt2020nc", "pq"),
+    colour_case(codec.HEVC, "V_MPEGH/ISO/HEVC", "hevc", "bt2020c", "bt2020-12"),
+    colour_case(codec.AV1, "V_AV1", "av1", "bt2020nc", "hlg"),
+    colour_case(codec.AV1, "V_AV1", "av1", "bt709", "linear"),
+    colour_case(codec.MPEG4, "V_MPEG4/ISO/ASP", "mpeg4", "bt601", "bt601"),
+    colour_case(codec.MPEG4, "V_MPEG4/ISO/ASP", "mpeg4", "bt2020nc", "bt2020-10"),
     *audio_cases(
         codec.DDP,
         "A_EAC3",
