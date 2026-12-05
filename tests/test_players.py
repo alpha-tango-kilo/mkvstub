@@ -108,6 +108,20 @@ def audio_cases(
 
 CASES = [
     *audio_cases(
+        codec.DDP,
+        "A_EAC3",
+        "eac3",
+        {
+            "1.0": "mono",
+            "2.0": "stereo",
+            "2.1": "2.1",
+            "3.0": "3.0",
+            "4.0": "4.0",
+            "5.0": "5.0(side)",
+            "5.1": "5.1(side)",
+        },
+    ),
+    *audio_cases(
         codec.AC3,
         "A_AC3",
         "ac3",

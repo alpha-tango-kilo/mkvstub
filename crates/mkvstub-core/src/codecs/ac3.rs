@@ -19,13 +19,14 @@ use crate::{
 pub(crate) struct Ac3;
 
 /// Samples per frame: six blocks of 256.
-const SAMPLES_PER_FRAME: u64 = 1536;
+pub(super) const SAMPLES_PER_FRAME: u64 = 1536;
 
 /// The sample rate, in Hz.
-const SAMPLE_RATE: u64 = 48_000;
+pub(super) const SAMPLE_RATE: u64 = 48_000;
 
 /// A frame's length in nanoseconds: 32 ms.
-const FRAME_NS: u64 = SAMPLES_PER_FRAME * 1_000_000_000 / SAMPLE_RATE;
+pub(super) const FRAME_NS: u64 =
+    SAMPLES_PER_FRAME * 1_000_000_000 / SAMPLE_RATE;
 
 /// A frame's size in bytes: 32 kbit/s at 48 kHz, `frmsizecod` 0.
 const FRAME_SIZE: usize = 128;
@@ -34,10 +35,10 @@ const FRAME_SIZE: usize = 128;
 const FIVE_EIGHTHS: usize = FRAME_SIZE * 5 / 8;
 
 /// A/52's CRC-16: polynomial 0x8005, most significant bit first.
-const CRC_16: Crc<u16> = Crc::<u16>::new(&CRC_16_UMTS);
+pub(super) const CRC_16: Crc<u16> = Crc::<u16>::new(&CRC_16_UMTS);
 
 /// The layouts AC-3's audio coding modes and LFE flag define.
-const LAYOUTS: [ChannelLayout; 7] = [
+pub(super) const LAYOUTS: [ChannelLayout; 7] = [
     ChannelLayout::Mono,
     ChannelLayout::Stereo,
     ChannelLayout::Stereo1,
@@ -49,7 +50,7 @@ const LAYOUTS: [ChannelLayout; 7] = [
 
 /// A layout's audio coding mode, as front/rear channel counts, and whether
 /// it has an LFE channel. `4.0` is 3/1 (left, centre, right, surround).
-const fn coding_mode(layout: ChannelLayout) -> (u8, bool) {
+pub(super) const fn coding_mode(layout: ChannelLayout) -> (u8, bool) {
     match layout {
         ChannelLayout::Mono => (1, false),     // 1/0
         ChannelLayout::Stereo => (2, false),   // 2/0
@@ -65,7 +66,7 @@ const fn coding_mode(layout: ChannelLayout) -> (u8, bool) {
 }
 
 /// Full-bandwidth channels for each audio coding mode.
-const FULL_BANDWIDTH_CHANNELS: [u8; 8] = [2, 1, 2, 3, 3, 4, 4, 5];
+pub(super) const FULL_BANDWIDTH_CHANNELS: [u8; 8] = [2, 1, 2, 3, 3, 4, 4, 5];
 
 impl CodecImpl for Ac3 {
     fn channel_layouts(&self) -> &'static [ChannelLayout] {
@@ -231,10 +232,10 @@ fn crc1(data: &[u8]) -> u16 {
     u16::try_from(crc).expect("a 16-bit remainder")
 }
 
-fn layout(track: &Track) -> ChannelLayout {
+pub(super) fn layout(track: &Track) -> ChannelLayout {
     match &track.params {
         Params::Audio(audio) => audio.layout,
-        _ => unreachable!("AC-3 tracks are audio"),
+        _ => unreachable!("AC-3 and E-AC-3 tracks are audio"),
     }
 }
 

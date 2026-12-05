@@ -446,11 +446,11 @@ mod tests {
 
     #[test]
     fn unimplemented_codecs_are_errors() {
-        let toml = format!("{VIDEO}[[audio]]\ncodec = \"ddp\"");
+        let toml = format!("{VIDEO}[[video]]\ncodec = \"mpeg4\"");
         let file = resolve(&Spec::from_toml(&toml).unwrap()).unwrap();
         assert!(matches!(
             write(&file),
-            Err(WriteError::NotImplemented(Codec::Ddp))
+            Err(WriteError::NotImplemented(Codec::Mpeg4))
         ));
     }
 }
