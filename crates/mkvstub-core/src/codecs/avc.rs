@@ -11,13 +11,14 @@
 //!   that ends after a single frame.
 
 use bitstream_io::BitWrite;
-use mp4_atom::{Avcc, AvccExt, Encode};
+use mp4_atom::{Atom, Avcc, AvccExt, Encode};
 
 use super::{
-    CodecImpl, Frame,
+    CodecImpl, Frame, ParamWarning, ReadParams,
     bits::{self, ExpGolomb, Writer},
 };
 use crate::{
+    codec::Codec,
     params::{AvcLevel, AvcProfile, CodecParams},
     resolve::{Params, Track, Video},
 };
@@ -78,6 +79,44 @@ impl CodecImpl for Avc {
         avcc.encode(&mut record).expect("avcC fits in memory");
         // mp4-atom writes a whole box; Matroska wants only its body.
         Some(record.split_off(8))
+    }
+
+    /// The profile and level, from the avcC record.
+    fn read_params(
+        &self,
+        codec_private: Option<&[u8]>,
+        warnings: &mut Vec<ParamWarning>,
+    ) -> ReadParams {
+        let Some(avcc) = codec_private
+            .and_then(|mut body| Avcc::decode_body(&mut body).ok())
+        else {
+            warnings.push(ParamWarning::Record { record: "avcC" });
+            return ReadParams::default();
+        };
+        let profile_idc = avcc.avc_profile_indication;
+        let profile = AvcProfile::ALL
+            .iter()
+            .find(|profile| self::profile_idc(**profile) == profile_idc);
+        if profile.is_none() {
+            warnings.push(ParamWarning::Profile {
+                codec: Codec::Avc,
+                profile_idc,
+            });
+        }
+        let constraint_set3 = avcc.profile_compatibility & 0x10 != 0;
+        let level_idc = avcc.avc_level_indication;
+        let level = level(profile_idc, level_idc, constraint_set3);
+        if level.is_none() {
+            warnings.push(ParamWarning::Level {
+                codec: Codec::Avc,
+                level_idc,
+            });
+        }
+        ReadParams {
+            profile: profile.map(|profile| profile.name()),
+            level: level.map(AvcLevel::name),
+            ..ReadParams::default()
+        }
     }
 
     /// The IDR and P frames, each lasting half the duration: one frame at
@@ -149,6 +188,27 @@ const fn level_idc(profile: AvcProfile, level: AvcLevel) -> (u8, bool) {
         AvcLevel::L6_2 => 62,
     };
     (idc, false)
+}
+
+/// The level a `level_idc` and `constraint_set3_flag` give in the profile
+/// with `profile_idc`: [`level_idc`] in reverse. Level 1b is also level 1.1
+/// with the flag in the Extended profile (88).
+fn level(
+    profile_idc: u8,
+    level_idc: u8,
+    constraint_set3: bool,
+) -> Option<AvcLevel> {
+    let is_1b = level_idc == 9
+        || (level_idc == 11
+            && constraint_set3
+            && matches!(profile_idc, 66 | 77 | 88));
+    if is_1b {
+        return Some(AvcLevel::L1b);
+    }
+    AvcLevel::ALL.iter().copied().find(|&level| {
+        level != AvcLevel::L1b
+            && self::level_idc(AvcProfile::Main, level).0 == level_idc
+    })
 }
 
 /// A NAL unit with the length prefix Matroska frames use.
@@ -332,6 +392,56 @@ mod tests {
         insta::assert_snapshot!(hex(&Avc
             .codec_private(&track, 83_416_666)
             .unwrap()));
+    }
+
+    #[test]
+    fn parameters_read_back() {
+        for profile in AvcProfile::ALL {
+            for level in AvcLevel::ALL {
+                let track = track(&format!(
+                    "[[video]]\ncodec = \"avc\"\nprofile = \
+                     \"{profile}\"\nlevel = \"{level}\""
+                ));
+                let private = Avc.codec_private(&track, 83_416_666);
+                let mut warnings = Vec::new();
+                assert_eq!(
+                    Avc.read_params(private.as_deref(), &mut warnings),
+                    ReadParams {
+                        profile: Some(profile.name()),
+                        level: Some(level.name()),
+                        ..ReadParams::default()
+                    }
+                );
+                assert_eq!(warnings, []);
+            }
+        }
+    }
+
+    #[test]
+    fn unknown_parameters_are_left_out() {
+        let track = track("[[video]]\ncodec = \"avc\"");
+        let mut private = Avc.codec_private(&track, 83_416_666).unwrap();
+        // High 10, at level_idc 99.
+        private[1] = 110;
+        private[3] = 99;
+        let mut warnings = Vec::new();
+        assert_eq!(
+            Avc.read_params(Some(&private), &mut warnings),
+            ReadParams::default()
+        );
+        assert_eq!(warnings, [
+            ParamWarning::Profile {
+                codec: Codec::Avc,
+                profile_idc: 110
+            },
+            ParamWarning::Level {
+                codec: Codec::Avc,
+                level_idc: 99
+            },
+        ]);
+        let mut warnings = Vec::new();
+        Avc.read_params(None, &mut warnings);
+        assert_eq!(warnings, [ParamWarning::Record { record: "avcC" }]);
     }
 
     #[test]

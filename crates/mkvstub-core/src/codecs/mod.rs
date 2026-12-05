@@ -20,7 +20,13 @@ mod symbol;
 mod vobsub;
 mod webvtt;
 
-use crate::{codec::Codec, resolve::Track, spec::ChannelLayout};
+use thiserror::Error;
+
+use crate::{
+    codec::Codec,
+    resolve::Track,
+    spec::{ChannelLayout, HevcTier},
+};
 
 /// A frame written for a track.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -32,6 +38,49 @@ pub(crate) struct Frame {
     pub duration_ns: u64,
     /// Whether the frame decodes on its own.
     pub keyframe: bool,
+}
+
+/// Codec parameters read back from a file, as a spec gives them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ReadParams {
+    /// The profile's spec name.
+    pub profile: Option<&'static str>,
+    /// The tier.
+    pub tier: Option<HevcTier>,
+    /// The level's spec name.
+    pub level: Option<&'static str>,
+    /// The channel layout.
+    pub channel_layout: Option<ChannelLayout>,
+}
+
+/// Codec parameters that can't be read back from a file.
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
+pub enum ParamWarning {
+    /// The codec configuration record is missing or can't be parsed.
+    #[error(
+        "the {record} record is missing or malformed; the parameters are left \
+         out"
+    )]
+    Record {
+        /// The record's name, e.g. `avcC`.
+        record: &'static str,
+    },
+    /// The profile isn't one mkvstub writes.
+    #[error("{codec} profile {profile_idc} isn't one mkvstub writes; left out")]
+    Profile {
+        /// The codec.
+        codec: Codec,
+        /// The profile's number in the stream, e.g. `profile_idc`.
+        profile_idc: u8,
+    },
+    /// The level isn't one of the codec's.
+    #[error("{codec} level {level_idc} isn't a level; left out")]
+    Level {
+        /// The codec.
+        codec: Codec,
+        /// The level's number in the stream, e.g. `level_idc`.
+        level_idc: u8,
+    },
 }
 
 /// What a codec contributes to a file.
@@ -50,6 +99,16 @@ pub(crate) trait CodecImpl {
         _duration_ns: u64,
     ) -> Option<Vec<u8>> {
         None
+    }
+
+    /// Reads the parameters back from a track's `CodecPrivate`. Whatever
+    /// can't be read is left out, with a warning in `warnings`.
+    fn read_params(
+        &self,
+        _codec_private: Option<&[u8]>,
+        _warnings: &mut Vec<ParamWarning>,
+    ) -> ReadParams {
+        ReadParams::default()
     }
 
     /// The stub frames, in order, generated from the track's settings.

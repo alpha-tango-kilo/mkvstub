@@ -852,8 +852,6 @@ MKV2TOML_UNREAD = {
     "av1-odd-size",
     "av1-8k-tiles",
     "hevc-main10-high-cropped",
-    "avc-baseline-cropped",
-    "avc-main",
 }
 
 

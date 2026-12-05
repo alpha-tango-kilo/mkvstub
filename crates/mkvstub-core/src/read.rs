@@ -28,9 +28,9 @@ use webm_iterable::{
     matroska_spec::{Master, MatroskaSpec},
 };
 
-pub use crate::dolby_vision::RecordError;
 use crate::{
     codec::{Codec, TrackKind},
+    codecs::{self, ReadParams},
     defaults, dolby_vision,
     lang::{Language, LanguageError},
     spec::{
@@ -38,6 +38,7 @@ use crate::{
     },
     tags::{self, Tag},
 };
+pub use crate::{codecs::ParamWarning, dolby_vision::RecordError};
 
 /// A file read back as a spec.
 #[derive(Debug)]
@@ -200,6 +201,14 @@ pub enum Warning {
         track: u64,
         /// The `Channels`.
         channels: u64,
+    },
+    /// Some of a track's codec parameters can't be read.
+    #[error("track {track}'s codec parameters can't all be read")]
+    Params {
+        /// The track number.
+        track: u64,
+        /// What can't be read.
+        source: ParamWarning,
     },
     /// Tags target chapters, editions or attachments.
     #[error(
@@ -460,6 +469,7 @@ struct Entry {
     uid: Option<u64>,
     track_type: Option<u64>,
     codec_id: Option<String>,
+    codec_private: Option<Vec<u8>>,
     name: Option<String>,
     language: Option<String>,
     language_bcp47: Option<String>,
@@ -491,6 +501,7 @@ impl Reader {
             uid: None,
             track_type: None,
             codec_id: None,
+            codec_private: None,
             name: None,
             language: None,
             language_bcp47: None,
@@ -510,6 +521,9 @@ impl Reader {
                 },
                 MatroskaSpec::CodecID(codec_id) => {
                     entry.codec_id = Some(codec_id);
+                },
+                MatroskaSpec::CodecPrivate(private) => {
+                    entry.codec_private = Some(private);
                 },
                 MatroskaSpec::Name(name) => entry.name = Some(name),
                 MatroskaSpec::Language(language) => {
@@ -656,6 +670,7 @@ impl Reader {
                 dv_profile.or_else(|| self.dolby_vision(track, mapping));
         }
 
+        let params = self.params(track, codec, entry);
         let frame_rate = match entry.default_duration {
             Some(ns) => {
                 FrameRate::from_frame_duration_ns(ns).unwrap_or_else(|| {
@@ -673,9 +688,9 @@ impl Reader {
             default: Some(entry.default),
             forced: Some(entry.forced),
             tags: Tags::new(),
-            profile: None,
-            tier: None,
-            level: None,
+            profile: params.profile.map(str::to_owned),
+            tier: params.tier,
+            level: params.level.map(str::to_owned),
             width: Some(self.dimension(track, "width", width, defaults::WIDTH)),
             height: Some(self.dimension(
                 track,
@@ -688,6 +703,25 @@ impl Reader {
             dv_profile,
             frame_rate: Some(frame_rate),
         }
+    }
+
+    /// The codec's parameters, as far as they can be read.
+    fn params(
+        &mut self,
+        track: u64,
+        codec: Codec,
+        entry: &Entry,
+    ) -> ReadParams {
+        let Some(implementation) = codecs::implementation(codec) else {
+            return ReadParams::default();
+        };
+        let mut warnings = Vec::new();
+        let params = implementation
+            .read_params(entry.codec_private.as_deref(), &mut warnings);
+        for source in warnings {
+            self.warn(Warning::Params { track, source });
+        }
+        params
     }
 
     /// A picture dimension, or the default if it's missing or too large.
@@ -1047,6 +1081,8 @@ mod tests {
         lang = "und"
         default = true
         forced = false
+        profile = "high"
+        level = "4"
         width = 1920
         height = 1080
         colour_space = "yuv"
