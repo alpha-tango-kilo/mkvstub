@@ -24,6 +24,7 @@ use webm_iterable::{
 use crate::{
     attachments,
     codecs::{self, Frame},
+    dolby_vision,
     resolve::{Attachment, File, Params, Track},
     tags::Tag,
 };
@@ -158,7 +159,8 @@ fn emit(
 
 /// The EBML header. Other header elements are left at their defaults.
 fn ebml_header(file: &File) -> MatroskaSpec {
-    // SimpleBlock needs version 2; BCP-47 languages need version 4.
+    // SimpleBlock needs version 2; BCP-47 languages and BlockAdditionMapping
+    // (Dolby Vision) need version 4.
     let needs_v4 = file
         .tracks
         .iter()
@@ -169,7 +171,10 @@ fn ebml_header(file: &File) -> MatroskaSpec {
                 .iter()
                 .flat_map(|t| t.tags.iter().map(|g| &g.lang)),
         )
-        .any(|lang| lang.bcp47().is_some());
+        .any(|lang| lang.bcp47().is_some())
+        || file.tracks.iter().any(|track| {
+            matches!(&track.params, Params::Video(video) if video.dv_profile.is_some())
+        });
     MatroskaSpec::Ebml(Master::Full(vec![
         MatroskaSpec::DocType("matroska".into()),
         MatroskaSpec::DocTypeVersion(if needs_v4 { 4 } else { 2 }),
@@ -267,6 +272,19 @@ fn track_entry(
                 MatroskaSpec::PixelWidth(video.width.into()),
                 MatroskaSpec::PixelHeight(video.height.into()),
             ]))));
+            if let Some(profile) = video.dv_profile {
+                entry.push(Element::Tag(MatroskaSpec::BlockAdditionMapping(
+                    Master::Full(vec![
+                        MatroskaSpec::BlockAddIDName(dolby_vision::NAME.into()),
+                        MatroskaSpec::BlockAddIDType(
+                            dolby_vision::block_add_id_type(profile),
+                        ),
+                        MatroskaSpec::BlockAddIDExtraData(
+                            dolby_vision::configuration_record(profile, video),
+                        ),
+                    ]),
+                )));
+            }
         },
         Params::Audio(audio) => {
             entry.push(Element::Master(MatroskaSpec::Audio, vec![
@@ -438,5 +456,22 @@ mod tests {
             "tags = {{ A = \"b\" }}\n{VIDEO}[[subtitle]]\ncodec = \"srt\""
         );
         assert_eq!(build(&toml), build(&toml));
+    }
+
+    #[test]
+    fn dolby_vision_needs_doc_type_version_4() {
+        let version = |toml: &str| {
+            let file = resolve(&Spec::from_toml(toml).unwrap()).unwrap();
+            let MatroskaSpec::Ebml(Master::Full(children)) = ebml_header(&file)
+            else {
+                panic!("the EBML header is a full master");
+            };
+            children.into_iter().find_map(|child| match child {
+                MatroskaSpec::DocTypeVersion(version) => Some(version),
+                _ => None,
+            })
+        };
+        assert_eq!(version(VIDEO), Some(2));
+        assert_eq!(version(&format!("{VIDEO}dv_profile = 9")), Some(4));
     }
 }

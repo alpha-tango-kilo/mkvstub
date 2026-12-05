@@ -4,6 +4,7 @@ mod attachments;
 pub mod codec;
 mod codecs;
 pub mod defaults;
+mod dolby_vision;
 pub mod lang;
 pub mod params;
 pub mod resolve;

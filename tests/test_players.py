@@ -77,6 +77,49 @@ def video() -> MkvBuilder:
 VIDEO = Track("video", "V_MPEG4/ISO/AVC", "h264", default=True)
 
 
+def dolby_vision(
+    profile: int, level: int, compatibility: int, *, el: bool = False
+) -> list[dict[str, object]]:
+    """ffprobe's side data for a Dolby Vision configuration record."""
+    return [
+        {
+            "side_data_type": "DOVI configuration record",
+            "dv_version_major": 1,
+            "dv_version_minor": 0,
+            "dv_profile": profile,
+            "dv_level": level,
+            "rpu_present_flag": 1,
+            "el_present_flag": int(el),
+            "bl_present_flag": 1,
+            "dv_bl_signal_compatibility_id": compatibility,
+            "dv_md_compression": "none",
+        }
+    ]
+
+
+def dolby_vision_case(
+    id: str,
+    build: Callable[[], MkvBuilder],
+    codec_id: str,
+    ffprobe_codec: str,
+    fields: dict[str, object],
+) -> Case:
+    """A file with one Dolby Vision video track."""
+    return Case(
+        id=id,
+        build=build,
+        tracks=[
+            Track(
+                "video",
+                codec_id,
+                ffprobe_codec,
+                default=True,
+                ffprobe_fields=fields,
+            )
+        ],
+    )
+
+
 def audio_cases(
     spec_codec: codec.AudioCodec,
     codec_id: str,
@@ -251,19 +294,35 @@ CASES = [
             )
         ],
     ),
-    Case(
-        id="av1-10-bit",
-        # Dolby Vision's base layer is 10-bit.
-        build=lambda: MkvBuilder().video(codec=codec.AV1, dv_profile="10"),
-        tracks=[
-            Track(
-                "video",
-                "V_AV1",
-                "av1",
-                default=True,
-                ffprobe_fields={"pix_fmt": "yuv420p10le"},
-            )
-        ],
+    dolby_vision_case(
+        "dolby-vision-8.1",
+        lambda: MkvBuilder().video(codec=codec.HEVC, dv_profile="8.1"),
+        "V_MPEGH/ISO/HEVC",
+        "hevc",
+        {"profile": "Main 10", "side_data_list": dolby_vision(8, 3, 1)},
+    ),
+    dolby_vision_case(
+        "dolby-vision-7-4k",
+        lambda: MkvBuilder().video(
+            codec=codec.HEVC, dv_profile="7", width=3840, height=2160
+        ),
+        "V_MPEGH/ISO/HEVC",
+        "hevc",
+        {"side_data_list": dolby_vision(7, 6, 6, el=True)},
+    ),
+    dolby_vision_case(
+        "dolby-vision-9",
+        lambda: MkvBuilder().video(codec=codec.AVC, dv_profile="9"),
+        "V_MPEG4/ISO/AVC",
+        "h264",
+        {"pix_fmt": "yuv420p", "side_data_list": dolby_vision(9, 3, 2)},
+    ),
+    dolby_vision_case(
+        "dolby-vision-10.0",
+        lambda: MkvBuilder().video(codec=codec.AV1, dv_profile="10.0"),
+        "V_AV1",
+        "av1",
+        {"pix_fmt": "yuv420p10le", "side_data_list": dolby_vision(10, 3, 0)},
     ),
     Case(
         id="av1-odd-size",
