@@ -39,6 +39,22 @@ class Tag:
     lang: str | None = None
 
 
+# Dolby Vision profiles, as strings since Literal can't hold floats: a plain
+# "8" or "10" means "8.1" or "10.1".
+type DvProfile = Literal[
+    "5",
+    "7",
+    "8",
+    "8.1",
+    "8.2",
+    "8.4",
+    "9",
+    "10",
+    "10.0",
+    "10.1",
+    "10.2",
+    "10.4",
+]
 type Tags = Mapping[str, str | Tag]
 
 
@@ -83,7 +99,7 @@ class MkvBuilder:
         height: int | None = None,
         colour_space: ColourSpace | None = None,
         colour_transfer: ColourTransfer | None = None,
-        dv_profile: int | None = None,
+        dv_profile: DvProfile | None = None,
         frame_rate: int | Fraction | None = None,
     ) -> Self:
         """Add a video track.
@@ -91,6 +107,7 @@ class MkvBuilder:
         Defaults: language `und`; default flag set for the first video track
         only; not forced; 1920x1080; colour space `yuv`; frame rate
         `FPS_23_976`. Every video track in a file must share one frame rate.
+        A Dolby Vision profile other than 9 makes HEVC default to `main10`.
         """
         return self._add(
             "video",

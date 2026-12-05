@@ -188,3 +188,14 @@ def test_av1_levels_are_named_as_in_the_standard() -> None:
     builder.video(codec=codec.Av1(level="5.1"))
     with pytest.raises(MkvstubError, match=r"unknown av1 level \"5\""):
         builder.video(codec=codec.Av1(level="5"))  # ty: ignore[invalid-argument-type]
+
+
+def test_dolby_vision_profiles() -> None:
+    builder = MkvBuilder().video(codec=codec.HEVC, dv_profile="8.4")
+    builder.video(codec=codec.AV1, dv_profile="10")
+    assert "dv_profile = 8.4" in builder.to_toml()
+    assert MkvBuilder.from_toml(builder.to_toml()).to_toml() == builder.to_toml()
+    with pytest.raises(MkvstubError, match="is for hevc, not avc"):
+        builder.video(codec=codec.AVC, dv_profile="8")
+    with pytest.raises(MkvstubError, match="needs a 10-bit base layer"):
+        builder.video(codec=codec.Hevc(profile="main"), dv_profile="5")

@@ -123,9 +123,9 @@ pub struct Video {
     /// The colour transfer characteristics.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub colour_transfer: Option<ColourTransfer>,
-    /// The Dolby Vision profile, e.g. 8.
+    /// The Dolby Vision profile, e.g. `8.1`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub dv_profile: Option<u8>,
+    pub dv_profile: Option<DvProfile>,
     /// The frame rate. Defaults to 24000/1001 (23.976 fps).
     #[serde(default, skip_serializing_if = "defaults::is_default")]
     pub frame_rate: FrameRate,
@@ -427,6 +427,175 @@ pub enum HevcTier {
     Main,
     /// High tier, for higher bitrates at the same level.
     High,
+}
+
+/// A Dolby Vision profile, with its base layer's compatibility where the
+/// profile has variants (8.1 is profile 8 with an HDR10-compatible base
+/// layer).
+///
+/// Specs give it as an integer, a decimal or a string: `5`, `7`, `8.1`,
+/// `8.2`, `8.4`, `9`, `10.0`, `10.1`, `10.2` or `10.4`. A plain `8` or `10`
+/// means the most common variant, 8.1 or 10.1.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum DvProfile {
+    /// 5: HEVC, 10-bit IPT base layer, no fallback.
+    P5,
+    /// 7: HEVC, dual layer with an HDR10 base layer (UHD Blu-ray).
+    P7,
+    /// 8.1: HEVC, HDR10-compatible base layer.
+    P8_1,
+    /// 8.2: HEVC, SDR-compatible base layer.
+    P8_2,
+    /// 8.4: HEVC, HLG-compatible base layer.
+    P8_4,
+    /// 9: AVC, SDR-compatible base layer.
+    P9,
+    /// 10.0: AV1, 10-bit IPT base layer, no fallback.
+    P10_0,
+    /// 10.1: AV1, HDR10-compatible base layer.
+    P10_1,
+    /// 10.2: AV1, SDR-compatible base layer.
+    P10_2,
+    /// 10.4: AV1, HLG-compatible base layer.
+    P10_4,
+}
+
+impl DvProfile {
+    /// Every profile, in order.
+    pub const ALL: [Self; 10] = [
+        Self::P5,
+        Self::P7,
+        Self::P8_1,
+        Self::P8_2,
+        Self::P8_4,
+        Self::P9,
+        Self::P10_0,
+        Self::P10_1,
+        Self::P10_2,
+        Self::P10_4,
+    ];
+
+    /// The spec name, e.g. `8.1`.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::P5 => "5",
+            Self::P7 => "7",
+            Self::P8_1 => "8.1",
+            Self::P8_2 => "8.2",
+            Self::P8_4 => "8.4",
+            Self::P9 => "9",
+            Self::P10_0 => "10.0",
+            Self::P10_1 => "10.1",
+            Self::P10_2 => "10.2",
+            Self::P10_4 => "10.4",
+        }
+    }
+
+    /// The profile number, `dv_profile`.
+    pub const fn profile(self) -> u8 {
+        match self {
+            Self::P5 => 5,
+            Self::P7 => 7,
+            Self::P8_1 | Self::P8_2 | Self::P8_4 => 8,
+            Self::P9 => 9,
+            Self::P10_0 | Self::P10_1 | Self::P10_2 | Self::P10_4 => 10,
+        }
+    }
+
+    /// Which format the base layer is compatible with,
+    /// `dv_bl_signal_compatibility_id`: 0 none, 1 HDR10, 2 SDR, 4 HLG, and
+    /// 6 for profile 7's HDR10 base layer.
+    pub const fn compatibility_id(self) -> u8 {
+        match self {
+            Self::P5 | Self::P10_0 => 0,
+            Self::P8_1 | Self::P10_1 => 1,
+            Self::P8_2 | Self::P9 | Self::P10_2 => 2,
+            Self::P8_4 | Self::P10_4 => 4,
+            Self::P7 => 6,
+        }
+    }
+
+    /// The video codec the profile is for.
+    pub const fn codec(self) -> Codec {
+        match self.profile() {
+            9 => Codec::Avc,
+            10 => Codec::Av1,
+            _ => Codec::Hevc,
+        }
+    }
+
+    /// Whether the base layer is 10-bit: every profile but AVC's 9.
+    pub const fn is_10_bit(self) -> bool {
+        !matches!(self, Self::P9)
+    }
+}
+
+impl fmt::Display for DvProfile {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+/// A Dolby Vision profile that doesn't exist.
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
+#[error(
+    "unknown Dolby Vision profile {0:?} (expected one of: 5, 7, 8, 8.1, 8.2, \
+     8.4, 9, 10, 10.0, 10.1, 10.2, 10.4)"
+)]
+pub struct UnknownDvProfile(pub String);
+
+impl FromStr for DvProfile {
+    type Err = UnknownDvProfile;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "8" => Ok(Self::P8_1),
+            "10" => Ok(Self::P10_1),
+            _ => Self::ALL
+                .into_iter()
+                .find(|profile| profile.name() == s)
+                .ok_or_else(|| UnknownDvProfile(s.to_owned())),
+        }
+    }
+}
+
+impl Serialize for DvProfile {
+    /// Whole profiles as integers, variants as decimals.
+    fn serialize<S: Serializer>(
+        &self,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::P5 | Self::P7 | Self::P9 => {
+                serializer.serialize_u8(self.profile())
+            },
+            _ => serializer.serialize_f64(
+                self.name().parse().expect("variant names are decimals"),
+            ),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for DvProfile {
+    fn deserialize<D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Self, D::Error> {
+        /// An integer, a decimal or a string.
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Raw {
+            Integer(u8),
+            Decimal(f64),
+            Text(String),
+        }
+        let text = match Raw::deserialize(deserializer)? {
+            Raw::Integer(integer) => integer.to_string(),
+            // `{:?}` keeps the decimal point: 10.0 is "10.0", not "10".
+            Raw::Decimal(decimal) => format!("{decimal:?}"),
+            Raw::Text(text) => text,
+        };
+        text.parse().map_err(de::Error::custom)
+    }
 }
 
 /// Colour space: which matrix turns the coded samples into RGB.
@@ -737,5 +906,41 @@ mod tests {
             err.to_string().contains("missing field `content_type`"),
             "{err}"
         );
+    }
+
+    #[test]
+    fn dolby_vision_profiles_parse_as_numbers_or_strings() {
+        let profile = |value: &str| {
+            Spec::from_toml(&format!(
+                "[[video]]\ncodec = \"hevc\"\ndv_profile = {value}"
+            ))
+            .map(|spec| spec.video[0].dv_profile)
+        };
+        for (value, expected) in [
+            ("5", DvProfile::P5),
+            ("8", DvProfile::P8_1),
+            ("8.4", DvProfile::P8_4),
+            ("\"8.2\"", DvProfile::P8_2),
+            ("10", DvProfile::P10_1),
+            ("10.0", DvProfile::P10_0),
+            ("\"10\"", DvProfile::P10_1),
+        ] {
+            assert_eq!(profile(value).unwrap(), Some(expected), "{value}");
+        }
+        for value in ["6", "8.3", "\"8.10\"", "-1"] {
+            assert!(profile(value).is_err(), "{value}");
+        }
+    }
+
+    #[test]
+    fn dolby_vision_profiles_round_trip() {
+        for profile in DvProfile::ALL {
+            let toml =
+                format!("[[video]]\ncodec = \"hevc\"\ndv_profile = {profile}");
+            let spec = Spec::from_toml(&toml).unwrap();
+            assert_eq!(spec.video[0].dv_profile, Some(profile));
+            let written = spec.to_toml().unwrap();
+            assert_eq!(Spec::from_toml(&written).unwrap(), spec, "{written}");
+        }
     }
 }

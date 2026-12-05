@@ -12,10 +12,10 @@ use crate::{
     codec::{Codec, TrackKind},
     codecs, defaults,
     lang::{Language, LanguageError},
-    params::{CodecParams, HevcLevel, UnknownParam},
+    params::{CodecParams, HevcLevel, HevcProfile, UnknownParam},
     spec::{
-        self, ChannelLayout, ColourSpace, ColourTransfer, FrameRate, HevcTier,
-        Spec,
+        self, ChannelLayout, ColourSpace, ColourTransfer, DvProfile, FrameRate,
+        HevcTier, Spec,
     },
     tags::{self, Tag, TagError},
 };
@@ -82,7 +82,7 @@ pub struct Video {
     /// The colour transfer characteristics, if given.
     pub colour_transfer: Option<ColourTransfer>,
     /// The Dolby Vision profile, if any.
-    pub dv_profile: Option<u8>,
+    pub dv_profile: Option<DvProfile>,
     /// The frame rate.
     pub frame_rate: FrameRate,
 }
@@ -249,15 +249,34 @@ pub enum ResolveError {
         /// The track.
         track: TrackRef,
     },
-    /// A Dolby Vision profile that doesn't exist or doesn't fit the codec.
-    #[error("{track}: Dolby Vision profile {profile} is not valid for {codec}")]
+    /// A Dolby Vision profile for another codec.
+    #[error(
+        "{track}: Dolby Vision profile {profile} is for {}, not {codec}",
+        profile.codec()
+    )]
     DolbyVision {
         /// The track.
         track: TrackRef,
         /// The profile given.
-        profile: u8,
+        profile: DvProfile,
         /// The track's codec.
         codec: Codec,
+    },
+    /// An 8-bit codec profile for a Dolby Vision profile with a 10-bit base
+    /// layer.
+    #[error(
+        "{track}: Dolby Vision profile {dv_profile} needs a 10-bit base \
+         layer, not {codec} {profile}"
+    )]
+    DolbyVisionBitDepth {
+        /// The track.
+        track: TrackRef,
+        /// The Dolby Vision profile.
+        dv_profile: DvProfile,
+        /// The track's codec.
+        codec: Codec,
+        /// The codec profile given.
+        profile: String,
     },
     /// A channel count the codec has no layout for.
     #[error("{track}: {codec} has no channel layout with {channels} channels")]
@@ -479,13 +498,7 @@ fn resolve_video(
         return Err(ResolveError::Tier { track });
     }
     if let Some(profile) = video.dv_profile {
-        let fits = match profile {
-            5 | 7 | 8 => video.codec == Codec::Hevc,
-            9 => video.codec == Codec::Avc,
-            10 => video.codec == Codec::Av1,
-            _ => false,
-        };
-        if !fits {
+        if profile.codec() != video.codec {
             return Err(ResolveError::DolbyVision {
                 track,
                 profile,
@@ -510,12 +523,32 @@ fn resolve_video(
         },
         Codec::Hevc => {
             let level: HevcLevel = parse_param(track, video.level.as_deref())?;
+            // Dolby Vision's HEVC profiles have 10-bit base layers.
+            let profile = match video.dv_profile {
+                Some(dv_profile) if dv_profile.is_10_bit() => {
+                    match parse_param(track, video.profile.as_deref())? {
+                        HevcProfile::Main if video.profile.is_none() => {
+                            HevcProfile::Main10
+                        },
+                        HevcProfile::Main => {
+                            return Err(ResolveError::DolbyVisionBitDepth {
+                                track,
+                                dv_profile,
+                                codec: video.codec,
+                                profile: HevcProfile::Main.to_string(),
+                            });
+                        },
+                        profile => profile,
+                    }
+                },
+                _ => parse_param(track, video.profile.as_deref())?,
+            };
             let tier = video.tier.unwrap_or_default();
             if tier == HevcTier::High && !level.has_high_tier() {
                 return Err(ResolveError::HighTier { track, level });
             }
             CodecParams::Hevc {
-                profile: parse_param(track, video.profile.as_deref())?,
+                profile,
                 tier,
                 level,
             }
@@ -969,18 +1002,50 @@ mod tests {
 
     #[test]
     fn dolby_vision_profiles_must_fit_the_codec() {
-        for (codec, profile) in
-            [("hevc", 8), ("hevc", 5), ("avc", 9), ("av1", 10)]
-        {
+        for (codec, profile) in [
+            ("hevc", "8"),
+            ("hevc", "5"),
+            ("hevc", "7"),
+            ("hevc", "8.4"),
+            ("avc", "9"),
+            ("av1", "10"),
+            ("av1", "10.0"),
+        ] {
             resolved(&format!(
                 "[[video]]\ncodec = \"{codec}\"\ndv_profile = {profile}"
             ));
         }
-        for (codec, profile) in [("avc", 8), ("hevc", 10), ("hevc", 6)] {
+        for (codec, profile) in [("avc", "8"), ("hevc", "10"), ("av1", "8.1")] {
             let err = error(&format!(
                 "[[video]]\ncodec = \"{codec}\"\ndv_profile = {profile}"
             ));
             assert!(matches!(err, ResolveError::DolbyVision { .. }), "{err}");
         }
+        // An unknown profile doesn't parse.
+        let err =
+            Spec::from_toml("[[video]]\ncodec = \"hevc\"\ndv_profile = 6")
+                .unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("unknown Dolby Vision profile \"6\""),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn dolby_vision_hevc_is_10_bit() {
+        let file = resolved("[[video]]\ncodec = \"hevc\"\ndv_profile = 8.1");
+        assert!(matches!(file.tracks[0].codec_params, CodecParams::Hevc {
+            profile: HevcProfile::Main10,
+            ..
+        }));
+        let err = error(
+            "[[video]]\ncodec = \"hevc\"\nprofile = \"main\"\ndv_profile = 5",
+        );
+        assert_eq!(
+            err.to_string(),
+            "video track 1: Dolby Vision profile 5 needs a 10-bit base layer, \
+             not hevc main"
+        );
     }
 }
