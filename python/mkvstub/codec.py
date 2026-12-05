@@ -13,6 +13,23 @@ type HevcProfile = Literal["main", "main10"]
 type HevcLevel = Literal[
     "1", "2", "2.1", "3", "3.1", "4", "4.1", "5", "5.1", "5.2", "6", "6.1", "6.2"
 ]
+type Av1Profile = Literal["main"]
+type Av1Level = Literal[
+    "2.0",
+    "2.1",
+    "3.0",
+    "3.1",
+    "4.0",
+    "4.1",
+    "5.0",
+    "5.1",
+    "5.2",
+    "5.3",
+    "6.0",
+    "6.1",
+    "6.2",
+    "6.3",
+]
 type AvcProfile = Literal["baseline", "main", "high"]
 type AvcLevel = Literal[
     "1",
@@ -63,11 +80,11 @@ class SubtitleCodec(_Codec):
 
 @dataclass(frozen=True)
 class Av1(VideoCodec):
-    """AV1."""
+    """AV1. Defaults: profile `main`, level `4.0`."""
 
     spec_name: ClassVar[str] = "av1"
-    profile: str | None = None
-    level: str | None = None
+    profile: Av1Profile | None = None
+    level: Av1Level | None = None
 
     def _spec_fields(self) -> dict[str, object]:
         return _with_params(

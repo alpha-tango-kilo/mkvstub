@@ -193,6 +193,51 @@ impl HevcLevel {
     }
 }
 
+param! {
+    /// An AV1 profile.
+    Av1Profile, "av1", "profile" {
+        /// Main: 8- or 10-bit 4:2:0, the default.
+        #[default]
+        Main = "main",
+    }
+}
+
+param! {
+    /// An AV1 level, named as in the standard's Annex A. Levels without a
+    /// definition there (2.2, 2.3, 3.2, 3.3, 4.2, 4.3 and 7.x) are left out.
+    Av1Level, "av1", "level" {
+        /// Level 2.0.
+        L2_0 = "2.0",
+        /// Level 2.1.
+        L2_1 = "2.1",
+        /// Level 3.0.
+        L3_0 = "3.0",
+        /// Level 3.1.
+        L3_1 = "3.1",
+        /// Level 4.0, the default.
+        #[default]
+        L4_0 = "4.0",
+        /// Level 4.1.
+        L4_1 = "4.1",
+        /// Level 5.0.
+        L5_0 = "5.0",
+        /// Level 5.1.
+        L5_1 = "5.1",
+        /// Level 5.2.
+        L5_2 = "5.2",
+        /// Level 5.3.
+        L5_3 = "5.3",
+        /// Level 6.0.
+        L6_0 = "6.0",
+        /// Level 6.1.
+        L6_1 = "6.1",
+        /// Level 6.2.
+        L6_2 = "6.2",
+        /// Level 6.3.
+        L6_3 = "6.3",
+    }
+}
+
 /// A track's codec parameters.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CodecParams {
@@ -214,14 +259,12 @@ pub enum CodecParams {
         /// The level.
         level: HevcLevel,
     },
-    /// A video codec whose parameters aren't typed yet, kept as given.
-    Untyped {
-        /// The profile, as given.
-        profile: Option<String>,
-        /// The HEVC tier, if given.
-        tier: Option<HevcTier>,
-        /// The level, as given.
-        level: Option<String>,
+    /// AV1 parameters.
+    Av1 {
+        /// The profile.
+        profile: Av1Profile,
+        /// The level.
+        level: Av1Level,
     },
 }
 
@@ -249,6 +292,18 @@ mod tests {
         }
         assert!(HevcLevel::L4.has_high_tier());
         assert!(!HevcLevel::L3_1.has_high_tier());
+    }
+
+    #[test]
+    fn av1_names_round_trip() {
+        for profile in Av1Profile::ALL {
+            assert_eq!(profile.name().parse(), Ok(*profile));
+        }
+        for level in Av1Level::ALL {
+            assert_eq!(level.name().parse(), Ok(*level));
+        }
+        assert!("4".parse::<Av1Level>().is_err());
+        assert!("high".parse::<Av1Profile>().is_err());
     }
 
     #[test]

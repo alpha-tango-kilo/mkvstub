@@ -526,12 +526,13 @@ fn resolve_video(
                 codec: video.codec,
             });
         },
-        Codec::Mpeg4 => CodecParams::None,
-        _ => CodecParams::Untyped {
-            profile: video.profile.clone(),
-            tier: video.tier,
-            level: video.level.clone(),
+        Codec::Av1 => CodecParams::Av1 {
+            profile: parse_param(track, video.profile.as_deref())?,
+            level: parse_param(track, video.level.as_deref())?,
         },
+        // MPEG-4 has none; unsupported and non-video codecs are rejected
+        // once the track's common fields are resolved.
+        _ => CodecParams::None,
     };
     let settings = Video {
         width,

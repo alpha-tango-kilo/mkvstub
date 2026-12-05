@@ -181,3 +181,10 @@ def test_write_tempfile() -> None:
     with write_tempfile(b"data") as path:
         assert path.read_bytes() == b"data"
     assert not path.exists()
+
+
+def test_av1_levels_are_named_as_in_the_standard() -> None:
+    builder = MkvBuilder()
+    builder.video(codec=codec.Av1(level="5.1"))
+    with pytest.raises(MkvstubError, match=r"unknown av1 level \"5\""):
+        builder.video(codec=codec.Av1(level="5"))  # ty: ignore[invalid-argument-type]
