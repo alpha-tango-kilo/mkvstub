@@ -11,7 +11,7 @@ use indexmap::IndexMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 use thiserror::Error;
 
-use crate::{codec::Codec, defaults};
+use crate::codec::Codec;
 
 /// Tags, keyed by tag name, in the order given.
 ///
@@ -37,11 +37,8 @@ pub struct ExplicitTag {
     /// The tag's text.
     pub value: String,
     /// The tag's language. Defaults to `und`.
-    #[serde(
-        default = "defaults::tag_language",
-        skip_serializing_if = "defaults::is_tag_language"
-    )]
-    pub lang: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lang: Option<String>,
 }
 
 /// A whole MKV file.
@@ -82,17 +79,14 @@ pub struct Video {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     /// The track language. Defaults to `und`.
-    #[serde(
-        default = "defaults::track_language",
-        skip_serializing_if = "defaults::is_track_language"
-    )]
-    pub lang: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lang: Option<String>,
     /// Whether the track is flagged default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default: Option<bool>,
     /// Whether the track is flagged forced. Defaults to `false`.
-    #[serde(default, skip_serializing_if = "defaults::is_default")]
-    pub forced: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forced: Option<bool>,
     /// Track-level tags.
     #[serde(default, skip_serializing_if = "Tags::is_empty")]
     pub tags: Tags,
@@ -106,20 +100,14 @@ pub struct Video {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub level: Option<String>,
     /// The width in pixels. Defaults to 1920.
-    #[serde(
-        default = "defaults::width",
-        skip_serializing_if = "defaults::is_width"
-    )]
-    pub width: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<u32>,
     /// The height in pixels. Defaults to 1080.
-    #[serde(
-        default = "defaults::height",
-        skip_serializing_if = "defaults::is_height"
-    )]
-    pub height: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<u32>,
     /// The colour space (matrix coefficients). Defaults to `yuv`.
-    #[serde(default, skip_serializing_if = "defaults::is_default")]
-    pub colour_space: ColourSpace,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub colour_space: Option<ColourSpace>,
     /// The colour transfer characteristics.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub colour_transfer: Option<ColourTransfer>,
@@ -127,8 +115,8 @@ pub struct Video {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dv_profile: Option<DvProfile>,
     /// The frame rate. Defaults to 24000/1001 (23.976 fps).
-    #[serde(default, skip_serializing_if = "defaults::is_default")]
-    pub frame_rate: FrameRate,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame_rate: Option<FrameRate>,
 }
 
 /// An audio track.
@@ -141,17 +129,14 @@ pub struct Audio {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     /// The track language. Defaults to `und`.
-    #[serde(
-        default = "defaults::track_language",
-        skip_serializing_if = "defaults::is_track_language"
-    )]
-    pub lang: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lang: Option<String>,
     /// Whether the track is flagged default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default: Option<bool>,
     /// Whether the track is flagged forced. Defaults to `false`.
-    #[serde(default, skip_serializing_if = "defaults::is_default")]
-    pub forced: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forced: Option<bool>,
     /// Track-level tags.
     #[serde(default, skip_serializing_if = "Tags::is_empty")]
     pub tags: Tags,
@@ -173,17 +158,14 @@ pub struct Subtitle {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     /// The track language. Defaults to `und`.
-    #[serde(
-        default = "defaults::track_language",
-        skip_serializing_if = "defaults::is_track_language"
-    )]
-    pub lang: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lang: Option<String>,
     /// Whether the track is flagged default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default: Option<bool>,
     /// Whether the track is flagged forced. Defaults to `false`.
-    #[serde(default, skip_serializing_if = "defaults::is_default")]
-    pub forced: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forced: Option<bool>,
     /// Track-level tags.
     #[serde(default, skip_serializing_if = "Tags::is_empty")]
     pub tags: Tags,
@@ -344,6 +326,25 @@ impl FrameRate {
     /// The denominator of the ratio.
     pub const fn denominator(self) -> u32 {
         self.denominator
+    }
+
+    /// One frame, in nanoseconds, rounded: Matroska's `DefaultDuration`.
+    pub const fn frame_duration_ns(self) -> u64 {
+        let numerator = self.numerator as u64;
+        let denominator = self.denominator as u64;
+        (1_000_000_000 * denominator + numerator / 2) / numerator
+    }
+
+    /// The frame rate a `DefaultDuration` was written for: the one with the
+    /// smallest denominator, up to NTSC's 1001, whose rounded frame duration
+    /// is exactly `ns`.
+    pub fn from_frame_duration_ns(ns: u64) -> Option<Self> {
+        (1..=1001).find_map(|denominator: u32| {
+            let numerator =
+                (1_000_000_000 * u64::from(denominator) + ns / 2) / ns;
+            let rate = Self::new(u32::try_from(numerator).ok()?, denominator)?;
+            (rate.frame_duration_ns() == ns).then_some(rate)
+        })
     }
 }
 
@@ -644,6 +645,23 @@ pub enum ColourTransfer {
 }
 
 impl ColourSpace {
+    /// Every colour space.
+    pub const ALL: [Self; 6] = [
+        Self::Yuv,
+        Self::Rgb,
+        Self::Bt709,
+        Self::Bt601,
+        Self::Bt2020nc,
+        Self::Bt2020c,
+    ];
+
+    /// The colour space with a matrix coefficients code, if there is one.
+    pub fn from_matrix_coefficients(code: u64) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|space| u64::from(space.matrix_coefficients()) == code)
+    }
+
     /// The matrix coefficients code (ITU-T H.273), as Matroska's
     /// `MatrixCoefficients` stores it.
     pub const fn matrix_coefficients(self) -> u8 {
@@ -670,6 +688,26 @@ impl ColourSpace {
 }
 
 impl ColourTransfer {
+    /// Every colour transfer.
+    pub const ALL: [Self; 8] = [
+        Self::Bt709,
+        Self::Bt601,
+        Self::Linear,
+        Self::Srgb,
+        Self::Bt2020_10,
+        Self::Bt2020_12,
+        Self::Pq,
+        Self::Hlg,
+    ];
+
+    /// The colour transfer with a transfer characteristics code, if there
+    /// is one.
+    pub fn from_transfer_characteristics(code: u64) -> Option<Self> {
+        Self::ALL.into_iter().find(|transfer| {
+            u64::from(transfer.transfer_characteristics()) == code
+        })
+    }
+
     /// The transfer characteristics code (ITU-T H.273), as Matroska's
     /// `TransferCharacteristics` stores it.
     pub const fn transfer_characteristics(self) -> u8 {
@@ -732,18 +770,19 @@ mod tests {
         assert_eq!(spec.video[0].name.as_deref(), Some("foo"));
         assert_eq!(spec.audio[0].codec, Codec::Opus);
         assert_eq!(spec.subtitle[0].codec, Codec::Ass);
-        assert_eq!(spec.subtitle[0].lang, "enm");
+        assert_eq!(spec.subtitle[0].lang.as_deref(), Some("enm"));
         assert_eq!(spec.attachment[0].content_type, "font/ttf");
     }
 
     #[test]
-    fn unset_fields_take_their_defaults() {
+    fn unset_fields_stay_unset() {
         let spec = Spec::from_toml("[[video]]\ncodec = \"avc\"").unwrap();
         let video = &spec.video[0];
-        assert_eq!(video.lang, "und");
-        assert!(!video.forced);
-        assert_eq!((video.width, video.height), (1920, 1080));
-        assert_eq!(video.colour_space, ColourSpace::Yuv);
+        assert_eq!(video.lang, None);
+        assert_eq!(video.forced, None);
+        assert_eq!((video.width, video.height), (None, None));
+        assert_eq!(video.colour_space, None);
+        assert_eq!(video.frame_rate, None);
         assert_eq!(video.default, None);
         assert!(video.tags.is_empty());
     }
@@ -762,13 +801,11 @@ mod tests {
     }
 
     #[test]
-    fn output_omits_default_values() {
-        let spec = Spec::from_toml(
-            "[[video]]\ncodec = \"avc\"\nlang = \"und\"\nforced = \
-             false\nwidth = 1920\nheight = 1080\ncolour_space = \"yuv\"",
-        )
-        .unwrap();
-        assert_eq!(spec.to_toml().unwrap(), "[[video]]\ncodec = \"avc\"\n");
+    fn output_keeps_values_given_even_if_default() {
+        let toml = "[[video]]\ncodec = \"avc\"\nlang = \"und\"\nforced = \
+                    false\nwidth = 1920\nheight = 1080\ncolour_space = \
+                    \"yuv\"\n";
+        assert_eq!(Spec::from_toml(toml).unwrap().to_toml().unwrap(), toml);
     }
 
     #[test]
@@ -796,7 +833,7 @@ mod tests {
             spec.tags["MY-TAG"],
             TagValue::Explicit(ExplicitTag {
                 value: "v".into(),
-                lang: "fr".into(),
+                lang: Some("fr".into()),
             })
         );
         let text = spec.to_toml().unwrap();
@@ -814,7 +851,7 @@ mod tests {
             "#,
         )
         .unwrap();
-        assert_eq!(spec.video[0].colour_space, ColourSpace::Bt2020nc);
+        assert_eq!(spec.video[0].colour_space, Some(ColourSpace::Bt2020nc));
         assert_eq!(
             spec.video[0].colour_transfer,
             Some(ColourTransfer::Bt2020_10)
@@ -877,19 +914,16 @@ mod tests {
             Spec::from_toml(&format!("[[video]]\ncodec = \"avc\"\n{toml}"))
                 .map(|spec| spec.video[0].frame_rate)
         };
-        assert_eq!(rate("").unwrap(), FrameRate::NTSC_FILM);
-        assert_eq!(
-            rate("frame_rate = 25").unwrap(),
-            FrameRate::new(25, 1).unwrap()
-        );
+        assert_eq!(rate("").unwrap(), None);
+        assert_eq!(rate("frame_rate = 25").unwrap(), FrameRate::new(25, 1));
         assert_eq!(
             rate("frame_rate = \"60000/1001\"").unwrap(),
-            FrameRate::new(60_000, 1_001).unwrap()
+            FrameRate::new(60_000, 1_001)
         );
         // Ratios are reduced, so equal rates compare equal.
         assert_eq!(
             rate("frame_rate = \"50/2\"").unwrap(),
-            FrameRate::new(25, 1).unwrap()
+            FrameRate::new(25, 1)
         );
         for invalid in [
             "frame_rate = 23.976",
@@ -899,6 +933,35 @@ mod tests {
         ] {
             assert!(rate(invalid).is_err(), "{invalid}");
         }
+    }
+
+    #[test]
+    fn frame_rates_come_back_from_their_frame_durations() {
+        for (numerator, denominator) in [
+            (24_000, 1_001),
+            (24, 1),
+            (25, 1),
+            (30_000, 1_001),
+            (50, 1),
+            (60_000, 1_001),
+            (120, 1),
+            (1, 1),
+        ] {
+            let rate = FrameRate::new(numerator, denominator).unwrap();
+            assert_eq!(
+                FrameRate::from_frame_duration_ns(rate.frame_duration_ns()),
+                Some(rate),
+                "{rate}"
+            );
+        }
+        // 2997/125 (23.976 exactly) is 41708375 ns, not NTSC film's 41708333.
+        assert_eq!(FrameRate::NTSC_FILM.frame_duration_ns(), 41_708_333);
+        assert_eq!(
+            FrameRate::from_frame_duration_ns(41_708_375),
+            FrameRate::new(2_997, 125)
+        );
+        // No rate with a denominator up to 1001 lasts exactly this long.
+        assert_eq!(FrameRate::from_frame_duration_ns(41_708_000), None);
     }
 
     #[test]
@@ -915,8 +978,9 @@ mod tests {
         assert!(
             toml("\"30000/1001\"").contains("frame_rate = \"30000/1001\"\n")
         );
-        // The default is left out.
-        assert!(!toml("\"24000/1001\"").contains("frame_rate"));
+        assert!(
+            toml("\"24000/1001\"").contains("frame_rate = \"24000/1001\"\n")
+        );
     }
 
     #[test]

@@ -2,7 +2,8 @@
 from the user's own configuration.
 
 mpv and VLC are the pinned AppImages in `tools/` (`just fetch-players`), or
-the paths in `MKVSTUB_MPV` and `MKVSTUB_VLC`. ffmpeg, ffprobe and mkvmerge
+the paths in `MKVSTUB_MPV` and `MKVSTUB_VLC`. mkv2toml is the debug build in
+`target/`, or the path in `MKVSTUB_MKV2TOML`. ffmpeg, ffprobe and mkvmerge
 come from `PATH`.
 """
 
@@ -16,9 +17,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-TOOLS = Path(__file__).resolve().parents[1] / "tools"
+ROOT = Path(__file__).resolve().parents[1]
+TOOLS = ROOT / "tools"
 MPV = Path(os.environ.get("MKVSTUB_MPV", TOOLS / "mpv" / "mpv.AppImage"))
 VLC = Path(os.environ.get("MKVSTUB_VLC", TOOLS / "vlc" / "vlc.AppImage"))
+MKV2TOML = Path(
+    os.environ.get("MKVSTUB_MKV2TOML", ROOT / "target" / "debug" / "mkv2toml")
+)
 TIMEOUT = 60
 
 # VLC log lines at warning or error level that don't indicate a problem with
@@ -96,6 +101,7 @@ def players_available() -> bool:
     return (
         MPV.is_file()
         and VLC.is_file()
+        and MKV2TOML.is_file()
         and all(shutil.which(tool) for tool in ("ffmpeg", "ffprobe", "mkvmerge"))
     )
 
@@ -204,6 +210,34 @@ def ffmpeg_decode(path: Path) -> Run:
 def mkvmerge_identify(path: Path) -> dict[str, Any]:
     """mkvmerge's identification JSON."""
     return json.loads(_run(["mkvmerge", "-J", str(path)]).stdout)
+
+
+def mkvmerge_remux(path: Path, output: Path) -> None:
+    """Remux a file with mkvmerge, without its statistics tags."""
+    subprocess.run(
+        [
+            "mkvmerge",
+            "--quiet",
+            "--disable-track-statistics-tags",
+            "--output",
+            str(output),
+            str(path),
+        ],
+        timeout=TIMEOUT,
+        check=True,
+    )
+
+
+def mkv2toml(path: Path) -> tuple[str, list[str]]:
+    """The spec mkv2toml reads from a file, and its warnings."""
+    result = subprocess.run(
+        [str(MKV2TOML), "--output", "-", str(path)],
+        capture_output=True,
+        text=True,
+        timeout=TIMEOUT,
+        check=True,
+    )
+    return result.stdout, result.stderr.splitlines()
 
 
 def mpv(path: Path, selection: list[str]) -> Run:

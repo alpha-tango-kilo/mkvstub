@@ -1,0 +1,46 @@
+---
+source: crates/mkvstub-core/src/read.rs
+expression: round_trip(toml).to_toml().unwrap()
+---
+name = "Test file"
+
+[tags]
+ARTIST-eng = "x"
+COMMENT = "c"
+
+[tags.MY-TAG]
+value = "y"
+lang = "pt-BR"
+
+[[video]]
+codec = "hevc"
+name = "foo"
+lang = "und"
+default = true
+forced = false
+width = 1920
+height = 1080
+colour_space = "yuv"
+frame_rate = "24000/1001"
+
+[video.tags]
+TITLE-jpn = "t"
+
+[[audio]]
+codec = "opus"
+name = "bar"
+lang = "jpn"
+default = false
+forced = false
+channels = 2
+
+[[subtitle]]
+codec = "ass"
+name = "Dialogue"
+lang = "enm"
+default = false
+forced = false
+
+[[attachment]]
+name = "MyFont.ttf"
+content_type = "font/ttf"

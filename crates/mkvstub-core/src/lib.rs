@@ -7,6 +7,7 @@ pub mod defaults;
 mod dolby_vision;
 pub mod lang;
 pub mod params;
+pub mod read;
 pub mod resolve;
 pub mod spec;
 pub mod tags;

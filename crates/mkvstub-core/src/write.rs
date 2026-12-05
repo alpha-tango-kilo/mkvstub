@@ -88,7 +88,7 @@ pub fn write(file: &File) -> Result<Vec<u8>, WriteError> {
     for track in &file.tracks {
         let codec = codecs::implementation(track.codec)
             .expect("resolving rejects unsupported codecs");
-        let duration_ns = VIDEO_FRAMES * frame_duration_ns(file);
+        let duration_ns = VIDEO_FRAMES * file.frame_rate.frame_duration_ns();
         let frames = codec.frames(track, duration_ns);
         entries.push(track_entry(
             track,
@@ -181,13 +181,6 @@ fn ebml_header(file: &File) -> MatroskaSpec {
         MatroskaSpec::DocTypeVersion(if needs_v4 { 4 } else { 2 }),
         MatroskaSpec::DocTypeReadVersion(2),
     ]))
-}
-
-/// One video frame, in nanoseconds, rounded.
-fn frame_duration_ns(file: &File) -> u64 {
-    let numerator = u64::from(file.frame_rate.numerator());
-    let denominator = u64::from(file.frame_rate.denominator());
-    (1_000_000_000 * denominator + numerator / 2) / numerator
 }
 
 /// Nanoseconds to whole milliseconds, rounded.

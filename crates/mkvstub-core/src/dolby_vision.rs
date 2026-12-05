@@ -6,11 +6,12 @@
 //! and its Matroska muxer. The dolby_vision crate (from dovi_tool) generates
 //! the RPUs.
 
-use bitstream_io::{BigEndian, BitWrite, BitWriter};
+use bitstream_io::{BigEndian, BitRead, BitReader, BitWrite, BitWriter};
 use dolby_vision::rpu::{
     dovi_rpu::DoviRpu,
     generate::{GenerateConfig, GenerateProfile, VideoShot},
 };
+use thiserror::Error;
 
 use crate::{resolve::Video, spec::DvProfile};
 
@@ -26,6 +27,58 @@ pub(crate) fn block_add_id_type(profile: DvProfile) -> u64 {
         b"dvvC"
     };
     u32::from_be_bytes(*name).into()
+}
+
+/// Whether a `BlockAddIDType` holds a Dolby Vision configuration record:
+/// `dvcC`, `dvvC`, or `dvwC` (profile 20's, for MV-HEVC).
+pub(crate) fn is_configuration(block_add_id_type: u64) -> bool {
+    [b"dvcC", b"dvvC", b"dvwC"]
+        .into_iter()
+        .any(|name| u64::from(u32::from_be_bytes(*name)) == block_add_id_type)
+}
+
+/// A Dolby Vision configuration record that doesn't give a profile mkvstub
+/// knows.
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
+pub enum RecordError {
+    /// The record is too short to hold a profile.
+    #[error("the configuration record is truncated")]
+    Truncated,
+    /// The profile isn't one mkvstub knows.
+    #[error(
+        "profile {profile} with base-layer compatibility {compatibility_id} \
+         isn't one mkvstub knows"
+    )]
+    UnknownProfile {
+        /// `dv_profile`.
+        profile: u8,
+        /// `dv_bl_signal_compatibility_id`.
+        compatibility_id: u8,
+    },
+}
+
+/// The profile a configuration record gives. Profiles 5, 7 and 9 have one
+/// compatibility each, so theirs isn't checked.
+pub(crate) fn profile(record: &[u8]) -> Result<DvProfile, RecordError> {
+    let mut r = BitReader::endian(record, BigEndian);
+    let (profile, compatibility_id) = (|| -> std::io::Result<(u8, u8)> {
+        r.skip(16)?; // dv_version_major, dv_version_minor
+        let profile = r.read::<7, u8>()?;
+        r.skip(9)?; // dv_level, rpu, el and bl present flags
+        Ok((profile, r.read::<4, u8>()?))
+    })()
+    .map_err(|_| RecordError::Truncated)?;
+    DvProfile::ALL
+        .into_iter()
+        .find(|known| {
+            known.profile() == profile
+                && (matches!(profile, 5 | 7 | 9)
+                    || known.compatibility_id() == compatibility_id)
+        })
+        .ok_or(RecordError::UnknownProfile {
+            profile,
+            compatibility_id,
+        })
 }
 
 /// The Dolby Vision levels: for each, the most pixels per second and the
@@ -185,6 +238,28 @@ mod tests {
         assert_eq!(record[4] >> 4, 6);
         assert_eq!(block_add_id_type(DvProfile::P7), 0x6476_6343);
         assert_eq!(block_add_id_type(DvProfile::P10_1), 0x6476_7643);
+    }
+
+    #[test]
+    fn records_give_their_profiles_back() {
+        let video = video(1920, 1080, "24");
+        for known in DvProfile::ALL {
+            let record = configuration_record(known, &video);
+            assert_eq!(profile(&record), Ok(known));
+            assert!(is_configuration(block_add_id_type(known)));
+        }
+        // Profile 8 with no compatible base layer isn't a profile.
+        let mut record = configuration_record(DvProfile::P8_1, &video);
+        record[4] &= 0x0F;
+        assert_eq!(
+            profile(&record),
+            Err(RecordError::UnknownProfile {
+                profile: 8,
+                compatibility_id: 0
+            })
+        );
+        assert_eq!(profile(&record[..3]), Err(RecordError::Truncated));
+        assert!(!is_configuration(0));
     }
 
     #[test]

@@ -13,6 +13,7 @@
 use thiserror::Error;
 
 use crate::{
+    defaults,
     lang::{Language, LanguageError},
     spec::{ExplicitTag, TagValue, Tags},
 };
@@ -106,13 +107,13 @@ pub fn to_spec(tags: &[Tag]) -> Result<Tags, TagError> {
 }
 
 /// The spec key and value for one tag.
-fn spec_entry(tag: &Tag) -> (String, TagValue) {
+pub(crate) fn spec_entry(tag: &Tag) -> (String, TagValue) {
     // The suffix form can't hold a name containing `-`, or a language only
     // BCP-47 can express.
     if tag.name.contains('-') || tag.lang.bcp47().is_some() {
         let value = TagValue::Explicit(ExplicitTag {
             value: tag.value.clone(),
-            lang: tag.lang.spec_name().to_owned(),
+            lang: Some(tag.lang.spec_name().to_owned()),
         });
         (tag.name.clone(), value)
     } else if tag.lang == Language::UNDETERMINED {
@@ -145,9 +146,11 @@ fn resolve_one(key: &str, value: &TagValue) -> Result<Tag, TagError> {
             },
             None => (key, text, Language::UNDETERMINED),
         },
-        TagValue::Explicit(ExplicitTag { value, lang }) => {
-            (key, value, parse_lang(lang)?)
-        },
+        TagValue::Explicit(ExplicitTag { value, lang }) => (
+            key,
+            value,
+            parse_lang(lang.as_deref().unwrap_or(defaults::LANGUAGE))?,
+        ),
     };
     if name.is_empty() {
         return Err(TagError::EmptyName {
@@ -287,7 +290,7 @@ mod tests {
         ])
         .unwrap();
         let expected = tags(
-            r#"tags = { TITLE = "a", "TITLE-jpn" = "b", "MY-TAG" = { value = "c" }, OTHER = { value = "d", lang = "pt-BR" } }"#,
+            r#"tags = { TITLE = "a", "TITLE-jpn" = "b", "MY-TAG" = { value = "c", lang = "und" }, OTHER = { value = "d", lang = "pt-BR" } }"#,
         );
         assert_eq!(spec, expected);
     }

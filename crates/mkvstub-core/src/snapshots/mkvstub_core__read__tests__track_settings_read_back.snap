@@ -1,0 +1,46 @@
+---
+source: crates/mkvstub-core/src/read.rs
+expression: round_trip(toml).to_toml().unwrap()
+---
+[[video]]
+codec = "avc"
+lang = "und"
+default = true
+forced = false
+width = 330
+height = 250
+colour_space = "bt709"
+colour_transfer = "bt709"
+frame_rate = "60000/1001"
+
+[[video]]
+codec = "hevc"
+lang = "pt-BR"
+default = true
+forced = true
+width = 1920
+height = 1080
+colour_space = "bt2020nc"
+colour_transfer = "pq"
+dv_profile = 8.1
+frame_rate = "60000/1001"
+
+[[audio]]
+codec = "flac"
+lang = "und"
+default = false
+forced = false
+channels = 6
+
+[[audio]]
+codec = "mp3"
+lang = "und"
+default = true
+forced = false
+channels = 1
+
+[[subtitle]]
+codec = "srt"
+lang = "und"
+default = true
+forced = false

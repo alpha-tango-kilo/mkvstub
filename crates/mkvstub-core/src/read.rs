@@ -1,0 +1,1200 @@
+//! Reading an MKV file back into a [`Spec`], as `mkv2toml` does.
+//!
+//! Every value is given explicitly, defaults included, so the spec says
+//! what the file holds rather than relying on mkvstub's defaults.
+//!
+//! Only what a spec can describe is read. The segment's top-level elements
+//! are walked one at a time, and only `Info`, `Tracks`, `Tags` and
+//! `Attachments` are parsed; everything else, clusters included, is skipped
+//! by seeking past it, so reading a large file only touches its headers. An
+//! element of unknown size (a cluster from a live stream) can't be skipped
+//! that way, so its children are walked and skipped instead.
+//!
+//! Whatever a spec can't describe is left out with a warning: tracks of
+//! codecs mkvstub doesn't know, values with no spec equivalent, and tags
+//! that target chapters, editions or attachments.
+
+use std::{
+    collections::HashMap,
+    io::{self, Read, Seek, SeekFrom},
+};
+
+use ebml_iterable::{error::ToolError, specs::EbmlTag, tools::read_vint};
+use thiserror::Error;
+use webm_iterable::{
+    WebmIterator,
+    errors::TagIteratorError,
+    iterator::AllowableErrors,
+    matroska_spec::{Master, MatroskaSpec},
+};
+
+pub use crate::dolby_vision::RecordError;
+use crate::{
+    codec::{Codec, TrackKind},
+    defaults, dolby_vision,
+    lang::{Language, LanguageError},
+    spec::{
+        self, ColourSpace, ColourTransfer, FrameRate, Spec, TagValue, Tags,
+    },
+    tags::{self, Tag},
+};
+
+/// A file read back as a spec.
+#[derive(Debug)]
+pub struct Reading {
+    /// The spec describing the file.
+    pub spec: Spec,
+    /// What the spec leaves out.
+    pub warnings: Vec<Warning>,
+}
+
+/// Something in a file that a spec can't describe, so it's left out of the
+/// spec read from the file.
+#[derive(Debug, Error)]
+pub enum Warning {
+    /// A track has no `CodecID`.
+    #[error("track {track} has no codec ID; left out")]
+    NoCodecId {
+        /// The track number.
+        track: u64,
+    },
+    /// A track's codec isn't one mkvstub knows.
+    #[error(
+        "track {track}'s codec {codec_id:?} isn't one mkvstub knows; left out"
+    )]
+    UnknownCodec {
+        /// The track number.
+        track: u64,
+        /// The `CodecID`.
+        codec_id: String,
+    },
+    /// A track has no `TrackType`.
+    #[error("track {track} has no track type; left out")]
+    NoTrackType {
+        /// The track number.
+        track: u64,
+    },
+    /// A track isn't video, audio or subtitles, e.g. a menu track.
+    #[error(
+        "track {track} has track type {track_type}, not video, audio or \
+         subtitle; left out"
+    )]
+    TrackType {
+        /// The track number.
+        track: u64,
+        /// The `TrackType`.
+        track_type: u64,
+    },
+    /// A track's codec is for another kind of track.
+    #[error(
+        "track {track} is a {kind} track with {} codec {codec_id:?}; left out",
+        .codec.kind()
+    )]
+    WrongKind {
+        /// The track number.
+        track: u64,
+        /// The kind of track its `TrackType` says it is.
+        kind: TrackKind,
+        /// The codec.
+        codec: Codec,
+        /// The `CodecID`.
+        codec_id: String,
+    },
+    /// A track's language isn't valid.
+    #[error("track {track}'s language {language:?} isn't valid; read as und")]
+    TrackLanguage {
+        /// The track number.
+        track: u64,
+        /// The language.
+        language: String,
+        /// Why it isn't valid.
+        source: LanguageError,
+    },
+    /// A tag's language isn't valid.
+    #[error("tag {tag:?}'s language {language:?} isn't valid; read as und")]
+    TagLanguage {
+        /// The tag name.
+        tag: String,
+        /// The language.
+        language: String,
+        /// Why it isn't valid.
+        source: LanguageError,
+    },
+    /// A video track's matrix coefficients have no colour space name.
+    #[error(
+        "track {track}'s matrix coefficients {code} have no colour space in \
+         mkvstub; left out"
+    )]
+    MatrixCoefficients {
+        /// The track number.
+        track: u64,
+        /// The `MatrixCoefficients`.
+        code: u64,
+    },
+    /// A video track's transfer characteristics have no colour transfer name.
+    #[error(
+        "track {track}'s transfer characteristics {code} have no colour \
+         transfer in mkvstub; left out"
+    )]
+    TransferCharacteristics {
+        /// The track number.
+        track: u64,
+        /// The `TransferCharacteristics`.
+        code: u64,
+    },
+    /// A track has block additions that aren't Dolby Vision.
+    #[error(
+        "track {track}'s block additions of type {block_add_id_type:#x} \
+         aren't Dolby Vision; left out"
+    )]
+    BlockAdditions {
+        /// The track number.
+        track: u64,
+        /// The `BlockAddIDType`.
+        block_add_id_type: u64,
+    },
+    /// A track's Dolby Vision configuration doesn't give a known profile.
+    #[error("track {track}'s Dolby Vision configuration is left out")]
+    DolbyVision {
+        /// The track number.
+        track: u64,
+        /// What's wrong with it.
+        source: RecordError,
+    },
+    /// A video track's frame duration isn't a frame rate mkvstub writes.
+    #[error(
+        "track {track}'s frame duration, {ns} ns, isn't exactly a frame rate \
+         mkvstub can write; left out"
+    )]
+    FrameDuration {
+        /// The track number.
+        track: u64,
+        /// The `DefaultDuration`, in nanoseconds.
+        ns: u64,
+    },
+    /// A video track's width or height is missing.
+    #[error("track {track} has no {dimension}; left out")]
+    NoDimension {
+        /// The track number.
+        track: u64,
+        /// `width` or `height`.
+        dimension: &'static str,
+    },
+    /// A video track's width or height is too large.
+    #[error("track {track}'s {dimension}, {pixels}, is too large; left out")]
+    DimensionTooLarge {
+        /// The track number.
+        track: u64,
+        /// `width` or `height`.
+        dimension: &'static str,
+        /// The size given.
+        pixels: u64,
+    },
+    /// An audio track has more channels than a spec can give.
+    #[error(
+        "track {track} has {channels} channels, more than mkvstub can write; \
+         left out"
+    )]
+    Channels {
+        /// The track number.
+        track: u64,
+        /// The `Channels`.
+        channels: u64,
+    },
+    /// Tags target chapters, editions or attachments.
+    #[error(
+        "tags for chapters, editions or attachments aren't supported; left out"
+    )]
+    TagTarget,
+    /// Tags target a track that isn't in the spec.
+    #[error(
+        "tags for track UID {uid}, which isn't in the file or was left out; \
+         left out"
+    )]
+    TagTrack {
+        /// The `TagTrackUID`.
+        uid: u64,
+    },
+    /// A tag has nested tags.
+    #[error("tag {tag:?}'s nested tags are left out")]
+    NestedTags {
+        /// The tag name.
+        tag: String,
+    },
+    /// A tag's value is binary.
+    #[error("tag {tag:?} has a binary value; left out")]
+    BinaryTag {
+        /// The tag name.
+        tag: String,
+    },
+    /// Two tags would have the same key in a spec.
+    #[error("tag {key:?} is given more than once; only the first is kept")]
+    DuplicateTag {
+        /// The spec key.
+        key: String,
+    },
+    /// An attachment has no name or content type.
+    #[error("attachment {name:?} has no name or content type; left out")]
+    Attachment {
+        /// The file name, if there is one.
+        name: Option<String>,
+    },
+}
+
+/// A file that can't be read.
+#[derive(Debug, Error)]
+pub enum ReadError {
+    /// Reading or seeking failed.
+    #[error("failed to read the file")]
+    Io(#[from] io::Error),
+    /// An element's ID or size is malformed.
+    #[error("malformed element header")]
+    Header(#[from] ToolError),
+    /// An element's content is malformed.
+    #[error("malformed element")]
+    Element(#[from] TagIteratorError),
+    /// The file ends inside an element.
+    #[error("the file is truncated")]
+    Truncated,
+    /// The file doesn't start with an EBML header.
+    #[error("not an EBML file")]
+    NotEbml,
+    /// The file is EBML, but not Matroska or WebM.
+    #[error("not a Matroska file (its DocType is {0:?})")]
+    DocType(String),
+    /// There's no segment after the EBML header.
+    #[error("the file has no Segment")]
+    NoSegment,
+    /// `Info`, `Tracks`, `Tags` or `Attachments` has an unknown size.
+    #[error("the file's metadata has an unknown size")]
+    UnknownSize,
+}
+
+/// Reads an MKV file as a spec.
+pub fn read(mut file: impl Read + Seek) -> Result<Reading, ReadError> {
+    let ebml = header(&mut file)?
+        .filter(|header| header.id == id(&MatroskaSpec::Ebml(Master::Start)))
+        .ok_or(ReadError::NotEbml)?;
+    let MatroskaSpec::Ebml(ebml) = parse(&mut file, ebml)? else {
+        return Err(ReadError::NotEbml);
+    };
+    let doc_type = children_of(ebml)
+        .into_iter()
+        .find_map(|child| match child {
+            MatroskaSpec::DocType(doc_type) => Some(doc_type),
+            _ => None,
+        })
+        .unwrap_or_else(|| "matroska".to_owned());
+    if !["matroska", "webm"].contains(&doc_type.as_str()) {
+        return Err(ReadError::DocType(doc_type));
+    }
+
+    let segment = header(&mut file)?
+        .filter(|header| header.id == id(&MatroskaSpec::Segment(Master::Start)))
+        .ok_or(ReadError::NoSegment)?;
+    let end = match segment.size {
+        Some(size) => Some(file.stream_position()? + size),
+        None => None,
+    };
+    let wanted = [
+        MatroskaSpec::Info(Master::Start),
+        MatroskaSpec::Tracks(Master::Start),
+        MatroskaSpec::Tags(Master::Start),
+        MatroskaSpec::Attachments(Master::Start),
+    ]
+    .map(|tag| id(&tag));
+    let mut elements = Vec::new();
+    loop {
+        if let Some(end) = end {
+            if file.stream_position()? >= end {
+                break;
+            }
+        }
+        let Some(header) = header(&mut file)? else {
+            break;
+        };
+        if wanted.contains(&header.id) {
+            elements.push(parse(&mut file, header)?);
+        } else if let Some(size) = header.size {
+            let size = i64::try_from(size).map_err(|_| ReadError::Truncated)?;
+            file.seek(SeekFrom::Current(size))?;
+        }
+        // An element of unknown size is entered: its children come next.
+    }
+
+    let mut reader = Reader::default();
+    // Tracks first, so tags can find the tracks they target.
+    elements.sort_by_key(|element| !matches!(element, MatroskaSpec::Tracks(_)));
+    for element in elements {
+        match element {
+            MatroskaSpec::Info(info) => reader.info(children_of(info)),
+            MatroskaSpec::Tracks(tracks) => {
+                for entry in children_of(tracks) {
+                    if let MatroskaSpec::TrackEntry(entry) = entry {
+                        reader.track(children_of(entry));
+                    }
+                }
+            },
+            MatroskaSpec::Tags(tags) => {
+                for tag in children_of(tags) {
+                    if let MatroskaSpec::Tag(tag) = tag {
+                        reader.tag(children_of(tag));
+                    }
+                }
+            },
+            MatroskaSpec::Attachments(attachments) => {
+                for file in children_of(attachments) {
+                    if let MatroskaSpec::AttachedFile(file) = file {
+                        reader.attachment(children_of(file));
+                    }
+                }
+            },
+            _ => {},
+        }
+    }
+    Ok(reader.finish())
+}
+
+/// An element's ID and size, and the bytes they were read from.
+struct Header {
+    id: u64,
+    /// The content's size, unless it's unknown.
+    size: Option<u64>,
+    raw: Vec<u8>,
+}
+
+/// Reads an element's ID and size, or `None` at the end of the file.
+fn header(file: &mut impl Read) -> Result<Option<Header>, ReadError> {
+    let mut raw = Vec::new();
+    let Some((id, id_length)) = vint(file, &mut raw)? else {
+        return Ok(None);
+    };
+    let (size, size_length) =
+        vint(file, &mut raw)?.ok_or(ReadError::Truncated)?;
+    // Element IDs keep their length marker; a size of all ones is unknown.
+    let marker = 1 << (7 * id_length);
+    let unknown = (1 << (7 * size_length)) - 1;
+    Ok(Some(Header {
+        id: id | marker,
+        size: (size != unknown).then_some(size),
+        raw,
+    }))
+}
+
+/// Reads a variable-length integer, appending its bytes to `raw`, or
+/// `None` if the file ends before it starts.
+fn vint(
+    file: &mut impl Read,
+    raw: &mut Vec<u8>,
+) -> Result<Option<(u64, usize)>, ReadError> {
+    let start = raw.len();
+    loop {
+        if let Some(vint) = read_vint(&raw[start..])? {
+            return Ok(Some(vint));
+        }
+        let mut byte = [0];
+        match file.read_exact(&mut byte) {
+            Ok(()) => raw.push(byte[0]),
+            Err(err) if err.kind() == io::ErrorKind::UnexpectedEof => {
+                return if raw.len() == start {
+                    Ok(None)
+                } else {
+                    Err(ReadError::Truncated)
+                };
+            },
+            Err(err) => return Err(err.into()),
+        }
+    }
+}
+
+/// Reads the rest of an element and parses it whole.
+fn parse(
+    file: &mut impl Read,
+    header: Header,
+) -> Result<MatroskaSpec, ReadError> {
+    let size = header.size.ok_or(ReadError::UnknownSize)?;
+    let mut raw = header.raw;
+    let start = raw.len();
+    file.take(size).read_to_end(&mut raw)?;
+    if ((raw.len() - start) as u64) < size {
+        return Err(ReadError::Truncated);
+    }
+    let mut tags = WebmIterator::new(&raw[..], &[
+        MatroskaSpec::Ebml(Master::Start),
+        MatroskaSpec::Info(Master::Start),
+        MatroskaSpec::Tracks(Master::Start),
+        MatroskaSpec::Tags(Master::Start),
+        MatroskaSpec::Attachments(Master::Start),
+    ]);
+    // Elements newer than webm-iterable's spec are read as raw bytes and
+    // ignored, rather than failing the file.
+    tags.allow_errors(&[AllowableErrors::InvalidTagIds]);
+    Ok(tags.next().ok_or(ReadError::Truncated)??)
+}
+
+/// An element's ID.
+fn id(tag: &MatroskaSpec) -> u64 {
+    tag.get_id()
+}
+
+/// The children of a master element read whole.
+fn children_of(master: Master<MatroskaSpec>) -> Vec<MatroskaSpec> {
+    match master {
+        Master::Full(children) => children,
+        Master::Start | Master::End => Vec::new(),
+    }
+}
+
+/// Builds a spec from the parsed elements.
+#[derive(Default)]
+struct Reader {
+    spec: Spec,
+    warnings: Vec<Warning>,
+    /// Each track's kind and index in the spec, by track UID.
+    tracks: HashMap<u64, (TrackKind, usize)>,
+}
+
+/// What a `TrackEntry` says, before it becomes a spec track.
+struct Entry {
+    number: u64,
+    uid: Option<u64>,
+    track_type: Option<u64>,
+    codec_id: Option<String>,
+    name: Option<String>,
+    language: Option<String>,
+    language_bcp47: Option<String>,
+    default: bool,
+    forced: bool,
+    default_duration: Option<u64>,
+    video: Vec<MatroskaSpec>,
+    audio: Vec<MatroskaSpec>,
+    block_addition_mappings: Vec<Vec<MatroskaSpec>>,
+}
+
+impl Reader {
+    fn warn(&mut self, warning: Warning) {
+        self.warnings.push(warning);
+    }
+
+    fn info(&mut self, info: Vec<MatroskaSpec>) {
+        for child in info {
+            if let MatroskaSpec::Title(title) = child {
+                self.spec.name = Some(title);
+            }
+        }
+    }
+
+    fn track(&mut self, children: Vec<MatroskaSpec>) {
+        // Matroska's defaults: FlagDefault 1, FlagForced 0.
+        let mut entry = Entry {
+            number: 0,
+            uid: None,
+            track_type: None,
+            codec_id: None,
+            name: None,
+            language: None,
+            language_bcp47: None,
+            default: true,
+            forced: false,
+            default_duration: None,
+            video: Vec::new(),
+            audio: Vec::new(),
+            block_addition_mappings: Vec::new(),
+        };
+        for child in children {
+            match child {
+                MatroskaSpec::TrackNumber(number) => entry.number = number,
+                MatroskaSpec::TrackUID(uid) => entry.uid = Some(uid),
+                MatroskaSpec::TrackType(track_type) => {
+                    entry.track_type = Some(track_type);
+                },
+                MatroskaSpec::CodecID(codec_id) => {
+                    entry.codec_id = Some(codec_id);
+                },
+                MatroskaSpec::Name(name) => entry.name = Some(name),
+                MatroskaSpec::Language(language) => {
+                    entry.language = Some(language);
+                },
+                MatroskaSpec::LanguageIETF(language) => {
+                    entry.language_bcp47 = Some(language);
+                },
+                MatroskaSpec::FlagDefault(flag) => entry.default = flag != 0,
+                MatroskaSpec::FlagForced(flag) => entry.forced = flag != 0,
+                MatroskaSpec::DefaultDuration(duration) => {
+                    entry.default_duration = Some(duration);
+                },
+                MatroskaSpec::Video(video) => entry.video = children_of(video),
+                MatroskaSpec::Audio(audio) => entry.audio = children_of(audio),
+                MatroskaSpec::BlockAdditionMapping(mapping) => {
+                    entry.block_addition_mappings.push(children_of(mapping));
+                },
+                _ => {},
+            }
+        }
+        let track = entry.number;
+
+        let Some(codec_id) = entry.codec_id.take() else {
+            self.warn(Warning::NoCodecId { track });
+            return;
+        };
+        let Some(codec) = Codec::from_codec_id(&codec_id) else {
+            self.warn(Warning::UnknownCodec { track, codec_id });
+            return;
+        };
+        // Matroska's TrackType: 1 video, 2 audio, 17 subtitle.
+        let kind = match entry.track_type {
+            Some(1) => TrackKind::Video,
+            Some(2) => TrackKind::Audio,
+            Some(17) => TrackKind::Subtitle,
+            Some(track_type) => {
+                self.warn(Warning::TrackType { track, track_type });
+                return;
+            },
+            None => {
+                self.warn(Warning::NoTrackType { track });
+                return;
+            },
+        };
+        if codec.kind() != kind {
+            self.warn(Warning::WrongKind {
+                track,
+                kind,
+                codec,
+                codec_id,
+            });
+            return;
+        }
+
+        // Matroska's default track language is English.
+        let language = entry.language_bcp47.take().or(entry.language.take());
+        let lang = language_name(language.as_deref().unwrap_or("eng"))
+            .unwrap_or_else(|(language, source)| {
+                self.warn(Warning::TrackLanguage {
+                    track,
+                    language,
+                    source,
+                });
+                Language::UNDETERMINED.spec_name().to_owned()
+            });
+        let index = match kind {
+            TrackKind::Video => {
+                let video = self.video(track, codec, &entry, lang);
+                self.spec.video.push(video);
+                self.spec.video.len() - 1
+            },
+            TrackKind::Audio => {
+                let audio = self.audio(track, codec, &entry, lang);
+                self.spec.audio.push(audio);
+                self.spec.audio.len() - 1
+            },
+            TrackKind::Subtitle => {
+                self.spec.subtitle.push(spec::Subtitle {
+                    codec,
+                    name: entry.name,
+                    lang: Some(lang),
+                    default: Some(entry.default),
+                    forced: Some(entry.forced),
+                    tags: Tags::new(),
+                });
+                self.spec.subtitle.len() - 1
+            },
+        };
+        if let Some(uid) = entry.uid {
+            self.tracks.insert(uid, (kind, index));
+        }
+    }
+
+    fn video(
+        &mut self,
+        track: u64,
+        codec: Codec,
+        entry: &Entry,
+        lang: String,
+    ) -> spec::Video {
+        let mut width = None;
+        let mut height = None;
+        let mut colour = Vec::new();
+        for child in &entry.video {
+            match child {
+                MatroskaSpec::PixelWidth(pixels) => width = Some(*pixels),
+                MatroskaSpec::PixelHeight(pixels) => height = Some(*pixels),
+                MatroskaSpec::Colour(master) => {
+                    colour = children_of(master.clone());
+                },
+                _ => {},
+            }
+        }
+        let mut colour_space = ColourSpace::default();
+        let mut colour_transfer = None;
+        for child in colour {
+            match child {
+                MatroskaSpec::MatrixCoefficients(code) => {
+                    match ColourSpace::from_matrix_coefficients(code) {
+                        Some(space) => colour_space = space,
+                        None => self
+                            .warn(Warning::MatrixCoefficients { track, code }),
+                    }
+                },
+                // 2 is unspecified, the same as leaving it out.
+                MatroskaSpec::TransferCharacteristics(2) => {},
+                MatroskaSpec::TransferCharacteristics(code) => {
+                    match ColourTransfer::from_transfer_characteristics(code) {
+                        Some(transfer) => colour_transfer = Some(transfer),
+                        None => self.warn(Warning::TransferCharacteristics {
+                            track,
+                            code,
+                        }),
+                    }
+                },
+                _ => {},
+            }
+        }
+
+        let mut dv_profile = None;
+        for mapping in &entry.block_addition_mappings {
+            dv_profile =
+                dv_profile.or_else(|| self.dolby_vision(track, mapping));
+        }
+
+        let frame_rate = match entry.default_duration {
+            Some(ns) => {
+                FrameRate::from_frame_duration_ns(ns).unwrap_or_else(|| {
+                    self.warn(Warning::FrameDuration { track, ns });
+                    FrameRate::default()
+                })
+            },
+            None => FrameRate::default(),
+        };
+
+        spec::Video {
+            codec,
+            name: entry.name.clone(),
+            lang: Some(lang),
+            default: Some(entry.default),
+            forced: Some(entry.forced),
+            tags: Tags::new(),
+            profile: None,
+            tier: None,
+            level: None,
+            width: Some(self.dimension(track, "width", width, defaults::WIDTH)),
+            height: Some(self.dimension(
+                track,
+                "height",
+                height,
+                defaults::HEIGHT,
+            )),
+            colour_space: Some(colour_space),
+            colour_transfer,
+            dv_profile,
+            frame_rate: Some(frame_rate),
+        }
+    }
+
+    /// A picture dimension, or the default if it's missing or too large.
+    fn dimension(
+        &mut self,
+        track: u64,
+        dimension: &'static str,
+        pixels: Option<u64>,
+        default: u32,
+    ) -> u32 {
+        match pixels.map(|pixels| (pixels, u32::try_from(pixels))) {
+            Some((_, Ok(pixels))) => pixels,
+            Some((pixels, Err(_))) => {
+                self.warn(Warning::DimensionTooLarge {
+                    track,
+                    dimension,
+                    pixels,
+                });
+                default
+            },
+            None => {
+                self.warn(Warning::NoDimension { track, dimension });
+                default
+            },
+        }
+    }
+
+    /// The Dolby Vision profile a block addition mapping gives, if it's a
+    /// Dolby Vision configuration record.
+    fn dolby_vision(
+        &mut self,
+        track: u64,
+        mapping: &[MatroskaSpec],
+    ) -> Option<spec::DvProfile> {
+        let mut block_add_id_type = 0;
+        let mut record: &[u8] = &[];
+        for child in mapping {
+            match child {
+                MatroskaSpec::BlockAddIDType(value) => {
+                    block_add_id_type = *value;
+                },
+                MatroskaSpec::BlockAddIDExtraData(data) => record = data,
+                _ => {},
+            }
+        }
+        if !dolby_vision::is_configuration(block_add_id_type) {
+            self.warn(Warning::BlockAdditions {
+                track,
+                block_add_id_type,
+            });
+            return None;
+        }
+        dolby_vision::profile(record)
+            .map_err(|source| {
+                self.warn(Warning::DolbyVision { track, source });
+            })
+            .ok()
+    }
+
+    fn audio(
+        &mut self,
+        track: u64,
+        codec: Codec,
+        entry: &Entry,
+        lang: String,
+    ) -> spec::Audio {
+        // Matroska's default channel count.
+        let mut channels = 1;
+        for child in &entry.audio {
+            if let MatroskaSpec::Channels(count) = child {
+                channels = *count;
+            }
+        }
+        let channels = match u8::try_from(channels) {
+            Ok(channels) => Some(channels),
+            Err(_) => {
+                self.warn(Warning::Channels { track, channels });
+                None
+            },
+        };
+        spec::Audio {
+            codec,
+            name: entry.name.clone(),
+            lang: Some(lang),
+            default: Some(entry.default),
+            forced: Some(entry.forced),
+            tags: Tags::new(),
+            channels,
+            channel_layout: None,
+        }
+    }
+
+    fn tag(&mut self, children: Vec<MatroskaSpec>) {
+        let mut track_uids = Vec::new();
+        let mut other_target = false;
+        let mut simple_tags = Vec::new();
+        for child in children {
+            match child {
+                MatroskaSpec::Targets(targets) => {
+                    for target in children_of(targets) {
+                        match target {
+                            MatroskaSpec::TagTrackUID(uid) => {
+                                track_uids.push(uid);
+                            },
+                            MatroskaSpec::TagEditionUID(uid)
+                            | MatroskaSpec::TagChapterUID(uid)
+                            | MatroskaSpec::TagAttachmentUID(uid) => {
+                                // 0 means no target.
+                                other_target |= uid != 0;
+                            },
+                            _ => {},
+                        }
+                    }
+                },
+                MatroskaSpec::SimpleTag(simple) => {
+                    simple_tags.push(children_of(simple));
+                },
+                _ => {},
+            }
+        }
+        if other_target {
+            self.warn(Warning::TagTarget);
+            return;
+        }
+        // A track UID of 0 means no track: the tags are the file's.
+        track_uids.retain(|&uid| uid != 0);
+        let tags: Vec<_> = simple_tags
+            .into_iter()
+            .filter_map(|simple| self.simple_tag(simple))
+            .collect();
+        if track_uids.is_empty() {
+            let mut spec_tags = std::mem::take(&mut self.spec.tags);
+            self.add_tags(&mut spec_tags, &tags);
+            self.spec.tags = spec_tags;
+        }
+        for uid in track_uids {
+            let Some(&(kind, index)) = self.tracks.get(&uid) else {
+                self.warn(Warning::TagTrack { uid });
+                continue;
+            };
+            let mut spec_tags = std::mem::take(self.track_tags(kind, index));
+            self.add_tags(&mut spec_tags, &tags);
+            *self.track_tags(kind, index) = spec_tags;
+        }
+    }
+
+    /// One `SimpleTag`, if a spec can hold it.
+    fn simple_tag(&mut self, children: Vec<MatroskaSpec>) -> Option<Tag> {
+        let mut name = String::new();
+        let mut value = None;
+        let mut binary = false;
+        let mut nested = false;
+        let mut language = None;
+        let mut language_bcp47 = None;
+        for child in children {
+            match child {
+                MatroskaSpec::TagName(text) => name = text,
+                MatroskaSpec::TagString(text) => value = Some(text),
+                MatroskaSpec::TagBinary(_) => binary = true,
+                MatroskaSpec::TagLanguage(text) => language = Some(text),
+                MatroskaSpec::TagLanguageIETF(text) => {
+                    language_bcp47 = Some(text);
+                },
+                MatroskaSpec::SimpleTag(_) => nested = true,
+                _ => {},
+            }
+        }
+        if nested {
+            self.warn(Warning::NestedTags { tag: name.clone() });
+        }
+        if binary && value.is_none() {
+            self.warn(Warning::BinaryTag { tag: name });
+            return None;
+        }
+        // Matroska's default tag language is undetermined.
+        let language = language_bcp47.or(language);
+        let lang = language
+            .as_deref()
+            .unwrap_or(defaults::LANGUAGE)
+            .parse()
+            .unwrap_or_else(|source| {
+                self.warn(Warning::TagLanguage {
+                    tag: name.clone(),
+                    language: language.unwrap_or_default(),
+                    source,
+                });
+                Language::UNDETERMINED
+            });
+        Some(Tag {
+            name,
+            value: value.unwrap_or_default(),
+            lang,
+        })
+    }
+
+    /// Adds tags to a spec's tags, leaving out any whose key is taken.
+    fn add_tags(&mut self, spec_tags: &mut Tags, tags: &[Tag]) {
+        for tag in tags {
+            let (key, value): (String, TagValue) = tags::spec_entry(tag);
+            if spec_tags.contains_key(&key) {
+                self.warn(Warning::DuplicateTag { key });
+                continue;
+            }
+            spec_tags.insert(key, value);
+        }
+    }
+
+    /// A spec track's tags.
+    fn track_tags(&mut self, kind: TrackKind, index: usize) -> &mut Tags {
+        match kind {
+            TrackKind::Video => &mut self.spec.video[index].tags,
+            TrackKind::Audio => &mut self.spec.audio[index].tags,
+            TrackKind::Subtitle => &mut self.spec.subtitle[index].tags,
+        }
+    }
+
+    fn attachment(&mut self, children: Vec<MatroskaSpec>) {
+        let mut name = None;
+        let mut content_type = None;
+        for child in children {
+            match child {
+                MatroskaSpec::FileName(text) => name = Some(text),
+                MatroskaSpec::FileMimeType(text) => content_type = Some(text),
+                _ => {},
+            }
+        }
+        match (name, content_type) {
+            (Some(name), Some(content_type)) => {
+                self.spec
+                    .attachment
+                    .push(spec::Attachment { name, content_type });
+            },
+            (name, _) => self.warn(Warning::Attachment { name }),
+        }
+    }
+
+    fn finish(self) -> Reading {
+        Reading {
+            spec: self.spec,
+            warnings: self.warnings,
+        }
+    }
+}
+
+/// A track language's spec name, or the language and why it isn't valid.
+fn language_name(language: &str) -> Result<String, (String, LanguageError)> {
+    language
+        .parse::<Language>()
+        .map(|lang| lang.spec_name().to_owned())
+        .map_err(|source| (language.to_owned(), source))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Cursor;
+
+    use webm_iterable::{WebmWriter, WriteOptions};
+
+    use super::*;
+    use crate::build;
+
+    fn spec(toml: &str) -> Spec {
+        Spec::from_toml(toml).unwrap()
+    }
+
+    fn read_bytes(bytes: &[u8]) -> Reading {
+        read(Cursor::new(bytes)).unwrap()
+    }
+
+    /// Builds a spec, reads the file back, and checks that the spec read
+    /// builds the same bytes.
+    fn round_trip(toml: &str) -> Spec {
+        let bytes = build(&spec(toml)).unwrap();
+        let reading = read_bytes(&bytes);
+        assert!(reading.warnings.is_empty(), "{:?}", reading.warnings);
+        assert_eq!(build(&reading.spec).unwrap(), bytes, "{toml}");
+        reading.spec
+    }
+
+    #[test]
+    fn the_spec_example_reads_back_as_written() {
+        let toml = r#"
+            name = "Test file"
+            tags = { "ARTIST-eng" = "x", COMMENT = "c", "MY-TAG" = { value = "y", lang = "pt-BR" } }
+
+            [[video]]
+            name = "foo"
+            codec = "hevc"
+            tags = { "TITLE-jpn" = "t" }
+
+            [[audio]]
+            name = "bar"
+            lang = "jpn"
+            codec = "opus"
+
+            [[subtitle]]
+            name = "Dialogue"
+            lang = "enm"
+            codec = "ass"
+
+            [[attachment]]
+            name = "MyFont.ttf"
+            content_type = "font/ttf"
+        "#;
+        insta::assert_snapshot!(round_trip(toml).to_toml().unwrap());
+    }
+
+    #[test]
+    fn track_settings_read_back() {
+        let toml = r#"
+            [[video]]
+            codec = "avc"
+            width = 330
+            height = 250
+            colour_space = "bt709"
+            colour_transfer = "bt709"
+            frame_rate = "60000/1001"
+
+            [[video]]
+            codec = "hevc"
+            default = true
+            forced = true
+            lang = "pt-BR"
+            colour_space = "bt2020nc"
+            colour_transfer = "pq"
+            dv_profile = 8.1
+            frame_rate = "60000/1001"
+
+            [[audio]]
+            codec = "flac"
+            channels = 6
+
+            [[audio]]
+            codec = "mp3"
+            channels = 1
+            default = true
+
+            [[subtitle]]
+            codec = "srt"
+            default = true
+        "#;
+        insta::assert_snapshot!(round_trip(toml).to_toml().unwrap());
+    }
+
+    #[test]
+    fn the_first_video_track_can_be_not_default() {
+        let read = round_trip("[[video]]\ncodec = \"av1\"\ndefault = false\n");
+        assert_eq!(read.video[0].default, Some(false));
+    }
+
+    #[test]
+    fn defaults_are_written_explicitly() {
+        let read = round_trip("[[video]]\ncodec = \"avc\"\n");
+        insta::assert_snapshot!(read.to_toml().unwrap(), @r#"
+        [[video]]
+        codec = "avc"
+        lang = "und"
+        default = true
+        forced = false
+        width = 1920
+        height = 1080
+        colour_space = "yuv"
+        frame_rate = "24000/1001"
+        "#);
+    }
+
+    #[test]
+    fn languages_are_normalised() {
+        let read = round_trip(
+            "[[video]]\ncodec = \"avc\"\nlang = \"ja\"\n[[subtitle]]\ncodec = \
+             \"srt\"\nlang = \"ger\"\n",
+        );
+        assert_eq!(read.video[0].lang.as_deref(), Some("jpn"));
+        assert_eq!(read.subtitle[0].lang.as_deref(), Some("ger"));
+    }
+
+    /// The bytes of a file built from a spec, with one string replaced by
+    /// another of the same length.
+    fn patched(toml: &str, from: &[u8], to: &[u8]) -> Vec<u8> {
+        let mut bytes = build(&spec(toml)).unwrap();
+        let at = bytes
+            .windows(from.len())
+            .position(|window| window == from)
+            .unwrap();
+        bytes[at..at + to.len()].copy_from_slice(to);
+        bytes
+    }
+
+    #[test]
+    fn tracks_with_unknown_codecs_are_left_out() {
+        let bytes = patched(
+            "[[video]]\ncodec = \"avc\"\n[[audio]]\ncodec = \"opus\"\n",
+            b"A_OPUS",
+            b"A_OPUX",
+        );
+        let reading = read_bytes(&bytes);
+        assert!(reading.spec.audio.is_empty());
+        assert!(matches!(
+            &reading.warnings[..],
+            [Warning::UnknownCodec { track: 2, codec_id }] if codec_id == "A_OPUX"
+        ));
+    }
+
+    #[test]
+    fn invalid_languages_read_as_undetermined() {
+        let bytes = patched(
+            "[[video]]\ncodec = \"avc\"\nlang = \"fre\"\n",
+            b"fre",
+            b"f1e",
+        );
+        let reading = read_bytes(&bytes);
+        assert_eq!(reading.spec.video[0].lang.as_deref(), Some("und"));
+        assert!(matches!(
+            &reading.warnings[..],
+            [Warning::TrackLanguage { track: 1, language, .. }] if language == "f1e"
+        ));
+    }
+
+    #[test]
+    fn colours_without_a_spec_name_are_left_out() {
+        // Matrix coefficients 1 (BT.709) patched to 5 (BT.470BG).
+        let bytes = patched(
+            "[[video]]\ncodec = \"avc\"\ncolour_space = \"bt709\"\n",
+            &[0x55, 0xB1, 0x81, 1],
+            &[0x55, 0xB1, 0x81, 5],
+        );
+        let reading = read_bytes(&bytes);
+        assert_eq!(reading.spec.video[0].colour_space, Some(ColourSpace::Yuv));
+        assert!(matches!(&reading.warnings[..], [
+            Warning::MatrixCoefficients { track: 1, code: 5 }
+        ]));
+    }
+
+    #[test]
+    fn metadata_after_unknown_size_clusters_is_read() {
+        let toml = r#"
+            name = "T"
+            tags = { COMMENT = "c" }
+            [[video]]
+            codec = "avc"
+        "#;
+        let bytes = build(&spec(toml)).unwrap();
+        let whole = |tag: fn(Master<MatroskaSpec>) -> MatroskaSpec| {
+            WebmIterator::new(&bytes[..], &[tag(Master::Start)])
+                .map(Result::unwrap)
+                .find(|element| element.get_id() == tag(Master::Start).get_id())
+                .unwrap()
+        };
+        // As a live stream: the segment and cluster have unknown sizes, and
+        // the metadata comes after the cluster.
+        let mut live = Vec::new();
+        let mut writer = WebmWriter::new(&mut live);
+        let unknown = WriteOptions::is_unknown_sized_element;
+        writer.write(&whole(MatroskaSpec::Ebml)).unwrap();
+        writer
+            .write_advanced(&MatroskaSpec::Segment(Master::Start), unknown())
+            .unwrap();
+        writer
+            .write_advanced(&MatroskaSpec::Cluster(Master::Start), unknown())
+            .unwrap();
+        for child in children_of(match whole(MatroskaSpec::Cluster) {
+            MatroskaSpec::Cluster(cluster) => cluster,
+            _ => unreachable!(),
+        }) {
+            writer.write(&child).unwrap();
+        }
+        writer.write(&MatroskaSpec::Cluster(Master::End)).unwrap();
+        for tag in
+            [MatroskaSpec::Info, MatroskaSpec::Tracks, MatroskaSpec::Tags]
+        {
+            writer.write(&whole(tag)).unwrap();
+        }
+        writer.flush().unwrap();
+        drop(writer);
+        // The cluster's ID, then an 8-byte unknown size.
+        let cluster = [0x1F, 0x43, 0xB6, 0x75, 0x01, 0xFF, 0xFF, 0xFF];
+        assert!(live.windows(8).any(|window| window == cluster));
+        let (live, original) = (read_bytes(&live), read_bytes(&bytes));
+        assert!(live.warnings.is_empty(), "{:?}", live.warnings);
+        assert_eq!(live.spec, original.spec);
+    }
+
+    #[test]
+    fn files_that_arent_matroska_are_errors() {
+        assert!(matches!(
+            read(Cursor::new(b"RIFF....WAVE")),
+            Err(ReadError::Header(_) | ReadError::NotEbml)
+        ));
+        assert!(matches!(
+            read(Cursor::new(Vec::new())),
+            Err(ReadError::NotEbml)
+        ));
+        let bytes =
+            patched("[[video]]\ncodec = \"avc\"\n", b"matroska", b"matrixxx");
+        assert!(matches!(
+            read(Cursor::new(bytes)),
+            Err(ReadError::DocType(doc_type)) if doc_type == "matrixxx"
+        ));
+    }
+
+    #[test]
+    fn truncated_files_are_errors() {
+        let bytes = build(&spec("[[video]]\ncodec = \"avc\"\n")).unwrap();
+        // Cut inside Tracks.
+        assert!(matches!(
+            read(Cursor::new(&bytes[..80])),
+            Err(ReadError::Truncated)
+        ));
+    }
+}

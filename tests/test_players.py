@@ -16,7 +16,9 @@ from players import (
     ffmpeg_decode,
     ffmpeg_problems,
     ffprobe,
+    mkv2toml,
     mkvmerge_identify,
+    mkvmerge_remux,
     mpv,
     players_available,
     vlc,
@@ -840,3 +842,36 @@ def test_vlc(path: Path) -> None:
     assert any('using demux module "mkv"' in line for line in run.output)
     assert any("end of playlist" in line for line in run.output)
     assert vlc_problems(run) == []
+
+
+# Cases with codec parameters mkv2toml doesn't read yet: profiles and levels,
+# and channel layouts other than the usual one for their channel count.
+MKV2TOML_UNREAD = {
+    "ac3-3.0",
+    "ddp-3.0",
+    "av1-odd-size",
+    "av1-8k-tiles",
+    "hevc-main10-high-cropped",
+    "avc-baseline-cropped",
+    "avc-main",
+}
+
+
+def test_mkv2toml_rebuilds_the_file(
+    case: Case, path: Path, request: pytest.FixtureRequest
+) -> None:
+    if case.id in MKV2TOML_UNREAD:
+        request.applymarker(
+            pytest.mark.xfail(reason="codec parameters aren't read", strict=True)
+        )
+    spec, warnings = mkv2toml(path)
+    assert warnings == []
+    assert MkvBuilder.from_toml(spec).build() == path.read_bytes()
+
+
+def test_mkv2toml_reads_mkvmerge_remuxes(path: Path, tmp_path: Path) -> None:
+    """mkvmerge's layout (a SeekHead, Cues, and tags after the clusters)
+    reads as the same spec."""
+    remuxed = tmp_path / "remuxed.mkv"
+    mkvmerge_remux(path, remuxed)
+    assert mkv2toml(remuxed) == mkv2toml(path)

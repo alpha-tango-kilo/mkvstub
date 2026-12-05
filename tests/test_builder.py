@@ -78,9 +78,11 @@ def test_toml_round_trips() -> None:
     assert MkvBuilder.from_toml(builder.to_toml()).build() == builder.build()
 
 
-def test_to_toml_leaves_out_defaults() -> None:
-    toml = MkvBuilder().subtitle(codec=codec.SRT, lang="und", forced=False).to_toml()
+def test_to_toml_writes_only_what_was_given() -> None:
+    toml = MkvBuilder().subtitle(codec=codec.SRT).to_toml()
     assert toml == '[[subtitle]]\ncodec = "srt"\n'
+    toml = MkvBuilder().subtitle(codec=codec.SRT, lang="und", forced=False).to_toml()
+    assert toml == '[[subtitle]]\ncodec = "srt"\nlang = "und"\nforced = false\n'
 
 
 def test_from_file(tmp_path: Path) -> None:
@@ -139,9 +141,10 @@ def test_frame_rates(rate: int | Fraction, toml: str) -> None:
     assert toml in MkvBuilder().video(codec=codec.AVC, frame_rate=rate).to_toml()
 
 
-def test_default_frame_rate_is_left_out() -> None:
+def test_frame_rate_is_written_only_when_given() -> None:
+    assert "frame_rate" not in MkvBuilder().video(codec=codec.AVC).to_toml()
     toml = MkvBuilder().video(codec=codec.AVC, frame_rate=FPS_23_976).to_toml()
-    assert "frame_rate" not in toml
+    assert 'frame_rate = "24000/1001"' in toml
 
 
 def test_video_tracks_share_a_frame_rate() -> None:

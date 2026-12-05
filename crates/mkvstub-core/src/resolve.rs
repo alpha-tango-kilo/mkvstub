@@ -99,8 +99,8 @@ pub struct Audio {
 impl Default for Video {
     fn default() -> Self {
         Self {
-            width: defaults::width(),
-            height: defaults::height(),
+            width: defaults::WIDTH,
+            height: defaults::HEIGHT,
             colour_space: ColourSpace::default(),
             colour_transfer: None,
             dv_profile: None,
@@ -348,11 +348,11 @@ fn resolve_parts(spec: &Spec) -> Result<File, ResolveError> {
         let common = Common {
             codec: video.codec,
             name: &video.name,
-            lang: &video.lang,
+            lang: video.lang.as_deref().unwrap_or(defaults::LANGUAGE),
             // Only the first video track is default unless the spec says
             // otherwise.
             default: video.default.unwrap_or(i == 0),
-            forced: video.forced,
+            forced: video.forced.unwrap_or_default(),
             tags: &video.tags,
         };
         let (settings, codec_params) = resolve_video(track, video)?;
@@ -367,9 +367,9 @@ fn resolve_parts(spec: &Spec) -> Result<File, ResolveError> {
         let common = Common {
             codec: audio.codec,
             name: &audio.name,
-            lang: &audio.lang,
+            lang: audio.lang.as_deref().unwrap_or(defaults::LANGUAGE),
             default: audio.default.unwrap_or_default(),
-            forced: audio.forced,
+            forced: audio.forced.unwrap_or_default(),
             tags: &audio.tags,
         };
         let params = Params::Audio(resolve_audio(track, audio)?);
@@ -388,9 +388,9 @@ fn resolve_parts(spec: &Spec) -> Result<File, ResolveError> {
         let common = Common {
             codec: subtitle.codec,
             name: &subtitle.name,
-            lang: &subtitle.lang,
+            lang: subtitle.lang.as_deref().unwrap_or(defaults::LANGUAGE),
             default: subtitle.default.unwrap_or_default(),
-            forced: subtitle.forced,
+            forced: subtitle.forced.unwrap_or_default(),
             tags: &subtitle.tags,
         };
         tracks.push(common.resolve(
@@ -415,19 +415,19 @@ fn resolve_parts(spec: &Spec) -> Result<File, ResolveError> {
     let frame_rate = spec
         .video
         .first()
-        .map_or_else(FrameRate::default, |video| video.frame_rate);
+        .map_or_else(FrameRate::default, frame_rate);
     if let Some((i, video)) = spec
         .video
         .iter()
         .enumerate()
-        .find(|(_, video)| video.frame_rate != frame_rate)
+        .find(|(_, video)| self::frame_rate(video) != frame_rate)
     {
         return Err(ResolveError::FrameRate {
             track: TrackRef {
                 kind: TrackKind::Video,
                 index: i + 1,
             },
-            frame_rate: video.frame_rate,
+            frame_rate: self::frame_rate(video),
             first: frame_rate,
         });
     }
@@ -439,6 +439,11 @@ fn resolve_parts(spec: &Spec) -> Result<File, ResolveError> {
         attachments,
         frame_rate,
     })
+}
+
+/// A video track's frame rate, or the default.
+fn frame_rate(video: &spec::Video) -> FrameRate {
+    video.frame_rate.unwrap_or_default()
 }
 
 /// The fields every kind of track shares, borrowed from the spec.
@@ -490,7 +495,8 @@ fn resolve_video(
     track: TrackRef,
     video: &spec::Video,
 ) -> Result<(Video, CodecParams), ResolveError> {
-    let (width, height) = (video.width, video.height);
+    let width = video.width.unwrap_or(defaults::WIDTH);
+    let height = video.height.unwrap_or(defaults::HEIGHT);
     if width == 0 || height == 0 {
         return Err(ResolveError::ZeroSize { track });
     }
@@ -570,10 +576,10 @@ fn resolve_video(
     let settings = Video {
         width,
         height,
-        colour_space: video.colour_space,
+        colour_space: video.colour_space.unwrap_or_default(),
         colour_transfer: video.colour_transfer,
         dv_profile: video.dv_profile,
-        frame_rate: video.frame_rate,
+        frame_rate: frame_rate(video),
     };
     Ok((settings, codec_params))
 }

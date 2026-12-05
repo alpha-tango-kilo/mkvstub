@@ -38,8 +38,9 @@ test-rust:
 test-py: dev
     uv run pytest -m "not players"
 
-# Run generated files through mpv, VLC, ffmpeg and mkvmerge
+# Run generated files through mpv, VLC, ffmpeg, mkvmerge and mkv2toml
 test-players: dev
+    cargo build --package mkv2toml
     uv run pytest -m players
 
 # Everything
