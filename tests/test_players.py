@@ -252,6 +252,20 @@ CASES = [
         ],
     ),
     Case(
+        id="av1-10-bit",
+        # Dolby Vision's base layer is 10-bit.
+        build=lambda: MkvBuilder().video(codec=codec.AV1, dv_profile="10"),
+        tracks=[
+            Track(
+                "video",
+                "V_AV1",
+                "av1",
+                default=True,
+                ffprobe_fields={"pix_fmt": "yuv420p10le"},
+            )
+        ],
+    ),
+    Case(
         id="av1-odd-size",
         build=lambda: MkvBuilder().video(
             codec=codec.Av1(level="5.1"), width=331, height=249

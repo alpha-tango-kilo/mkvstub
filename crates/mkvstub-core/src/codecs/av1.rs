@@ -21,6 +21,7 @@ use super::{
 use crate::{
     params::{Av1Level, CodecParams},
     resolve::{Params, Track, Video},
+    spec::DvProfile,
 };
 
 /// AV1 video.
@@ -124,7 +125,7 @@ impl CodecImpl for Av1 {
             seq_profile: 0,
             seq_level_idx_0: level_idx(level),
             seq_tier_0: false,
-            high_bitdepth: false,
+            high_bitdepth: high_bitdepth(video),
             twelve_bit: false,
             monochrome: false,
             chroma_subsampling_x: true,
@@ -220,6 +221,13 @@ fn size_bits(size: u32) -> u32 {
     (u32::BITS - (size - 1).leading_zeros()).max(1)
 }
 
+/// Whether the video is 10-bit rather than 8-bit: Dolby Vision's base
+/// layer is. Nothing else changes: a DC prediction with no neighbours is
+/// mid-grey at either depth.
+fn high_bitdepth(video: &Video) -> bool {
+    video.dv_profile.is_some_and(DvProfile::is_10_bit)
+}
+
 /// The sequence header OBU (5.5).
 fn sequence_header(video: &Video, level: Av1Level) -> Vec<u8> {
     let w = written(|w| {
@@ -259,8 +267,8 @@ fn sequence_header(video: &Video, level: Av1Level) -> Vec<u8> {
         w.write_bit(false)?; // enable_superres
         w.write_bit(false)?; // enable_cdef
         w.write_bit(false)?; // enable_restoration
-        // color_config: 8-bit 4:2:0, colour unspecified, limited range.
-        w.write_bit(false)?; // high_bitdepth
+        // color_config: 4:2:0, colour unspecified, limited range.
+        w.write_bit(high_bitdepth(video))?; // high_bitdepth
         w.write_bit(false)?; // mono_chrome
         w.write_bit(false)?; // color_description_present_flag
         w.write_bit(false)?; // color_range
