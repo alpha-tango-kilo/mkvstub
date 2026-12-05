@@ -990,7 +990,6 @@ impl Reader {
             default: Some(entry.default),
             forced: Some(entry.forced),
             tags: Tags::new(),
-            channels: layout.map(ChannelLayout::channels).or(channels),
             channel_layout: layout,
         }
     }
@@ -1264,11 +1263,11 @@ mod tests {
 
             [[audio]]
             codec = "flac"
-            channels = 6
+            channel_layout = "5.1"
 
             [[audio]]
             codec = "mp3"
-            channels = 1
+            channel_layout = "1.0"
             default = true
 
             [[subtitle]]
@@ -1430,7 +1429,6 @@ mod tests {
                     read.audio[0].channel_layout.map(ChannelLayout::name),
                     Some(layout)
                 );
-                assert_eq!(read.audio[0].channels, Some(3));
             }
         }
     }

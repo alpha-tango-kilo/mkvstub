@@ -35,7 +35,6 @@ name = "bar"
 lang = "jpn"
 default = false
 forced = false
-channels = 2
 channel_layout = "2.0"
 
 [[subtitle]]

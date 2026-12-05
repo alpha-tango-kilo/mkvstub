@@ -34,6 +34,7 @@ MkvBuilder().video(codec=codec.HEVC, dv_profile=8)  # ty: ignore[invalid-argumen
 MkvBuilder().video(codec=codec.HEVC, dv_profile=8.1)  # ty: ignore[invalid-argument-type]
 codec.Av1(profile="high")  # ty: ignore[invalid-argument-type]
 MkvBuilder().audio(codec=codec.AAC, channel_layout="stereo")  # ty: ignore[invalid-argument-type]
+MkvBuilder().audio(codec=codec.AAC, channels=6)  # ty: ignore[unknown-argument]
 MkvBuilder().video(codec=codec.AVC, colour_space="xyz")  # ty: ignore[invalid-argument-type]
 MkvBuilder().video(codec=codec.AVC, frame_rate=23.976)  # ty: ignore[invalid-argument-type]
 

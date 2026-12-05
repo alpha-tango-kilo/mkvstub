@@ -35,7 +35,6 @@ codec = "flac"
 lang = "und"
 default = false
 forced = false
-channels = 6
 channel_layout = "5.1"
 
 [[audio]]
@@ -43,7 +42,6 @@ codec = "mp3"
 lang = "und"
 default = true
 forced = false
-channels = 1
 channel_layout = "1.0"
 
 [[subtitle]]

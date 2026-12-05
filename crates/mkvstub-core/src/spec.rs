@@ -140,10 +140,7 @@ pub struct Audio {
     /// Track-level tags.
     #[serde(default, skip_serializing_if = "Tags::is_empty")]
     pub tags: Tags,
-    /// The number of channels, e.g. 6.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub channels: Option<u8>,
-    /// The channel layout, e.g. `5.1`.
+    /// The channel layout, e.g. `5.1`. Defaults to `2.0`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub channel_layout: Option<ChannelLayout>,
 }

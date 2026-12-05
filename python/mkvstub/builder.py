@@ -136,13 +136,11 @@ class MkvBuilder:
         default: bool | None = None,
         forced: bool | None = None,
         tags: Tags | None = None,
-        channels: int | None = None,
         channel_layout: ChannelLayout | None = None,
     ) -> Self:
         """Add an audio track.
 
-        Defaults: language `und`; not default; not forced; 2 channels, or as
-        many as `channel_layout` has; the usual layout for the channel count.
+        Defaults: language `und`; not default; not forced; layout `2.0`.
         """
         return self._add(
             "audio",
@@ -153,7 +151,6 @@ class MkvBuilder:
                 default=default,
                 forced=forced,
                 tags=_tags(tags),
-                channels=channels,
                 channel_layout=channel_layout,
             ),
         )

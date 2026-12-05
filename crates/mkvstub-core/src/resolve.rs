@@ -112,8 +112,7 @@ impl Default for Video {
 impl Default for Audio {
     fn default() -> Self {
         Self {
-            layout: ChannelLayout::for_channels(defaults::CHANNELS)
-                .expect("the default channel count has a layout"),
+            layout: defaults::CHANNEL_LAYOUT,
             sample_rate: defaults::SAMPLE_RATE,
         }
     }
@@ -278,16 +277,6 @@ pub enum ResolveError {
         /// The codec profile given.
         profile: String,
     },
-    /// A channel count the codec has no layout for.
-    #[error("{track}: {codec} has no channel layout with {channels} channels")]
-    Channels {
-        /// The track.
-        track: TrackRef,
-        /// The track's codec.
-        codec: Codec,
-        /// The count given.
-        channels: u8,
-    },
     /// A channel layout the codec can't carry.
     #[error("{track}: {codec} can't carry channel layout {}", layout.name())]
     Layout {
@@ -297,20 +286,6 @@ pub enum ResolveError {
         codec: Codec,
         /// The layout given.
         layout: ChannelLayout,
-    },
-    /// A channel count that contradicts the layout.
-    #[error(
-        "{track}: channel layout {} has {} channels, not {channels}",
-        layout.name(),
-        layout.channels()
-    )]
-    LayoutMismatch {
-        /// The track.
-        track: TrackRef,
-        /// The layout given.
-        layout: ChannelLayout,
-        /// The count given.
-        channels: u8,
     },
 }
 
@@ -605,33 +580,14 @@ fn resolve_audio(
 ) -> Result<Audio, ResolveError> {
     let supported = codecs::implementation(audio.codec)
         .map_or(&ChannelLayout::ALL[..], |codec| codec.channel_layouts());
-    let layout = match (audio.channels, audio.channel_layout) {
-        (Some(channels), Some(layout)) if layout.channels() != channels => {
-            return Err(ResolveError::LayoutMismatch {
-                track,
-                layout,
-                channels,
-            });
-        },
-        (_, Some(layout)) if !supported.contains(&layout) => {
-            return Err(ResolveError::Layout {
-                track,
-                codec: audio.codec,
-                layout,
-            });
-        },
-        (_, Some(layout)) => layout,
-        (channels, None) => {
-            let channels = channels.unwrap_or(defaults::CHANNELS);
-            codecs::layout_for_channels(audio.codec, channels).ok_or(
-                ResolveError::Channels {
-                    track,
-                    codec: audio.codec,
-                    channels,
-                },
-            )?
-        },
-    };
+    let layout = audio.channel_layout.unwrap_or(defaults::CHANNEL_LAYOUT);
+    if !supported.contains(&layout) {
+        return Err(ResolveError::Layout {
+            track,
+            codec: audio.codec,
+            layout,
+        });
+    }
     Ok(Audio {
         layout,
         sample_rate: defaults::SAMPLE_RATE,
@@ -727,17 +683,14 @@ mod tests {
     }
 
     #[test]
-    fn layout_and_channels() {
+    fn layouts_default_to_stereo() {
         let layout = |toml: &str| match &resolved(toml).tracks[1].params {
             Params::Audio(audio) => audio.layout,
             other => panic!("{other:?}"),
         };
         assert_eq!(
-            layout(
-                "[[video]]\ncodec = \"avc\"\n[[audio]]\ncodec = \
-                 \"ac3\"\nchannels = 6"
-            ),
-            ChannelLayout::FivePointOne
+            layout("[[video]]\ncodec = \"avc\"\n[[audio]]\ncodec = \"ac3\""),
+            ChannelLayout::Stereo
         );
         assert_eq!(
             layout(
@@ -746,36 +699,19 @@ mod tests {
             ),
             ChannelLayout::Surround
         );
-        assert_eq!(
-            layout(
-                "[[video]]\ncodec = \"avc\"\n[[audio]]\ncodec = \
-                 \"ac3\"\nchannels = 3\nchannel_layout = \"3.0\""
-            ),
-            ChannelLayout::Surround
-        );
     }
 
     #[test]
-    fn layout_mismatch_is_an_error() {
-        let err = error(
+    fn channel_counts_arent_spec_fields() {
+        let err = Spec::from_toml(
             "[[video]]\ncodec = \"avc\"\n[[audio]]\ncodec = \"ac3\"\nchannels \
-             = 2\nchannel_layout = \"5.1\"",
+             = 6",
+        )
+        .unwrap_err();
+        assert!(
+            err.to_string().contains("unknown field `channels`"),
+            "{err}"
         );
-        assert_eq!(
-            err.to_string(),
-            "audio track 1: channel layout 5.1 has 6 channels, not 2"
-        );
-    }
-
-    #[test]
-    fn unusual_channel_counts_are_errors() {
-        for channels in [0, 9] {
-            let err = error(&format!(
-                "[[video]]\ncodec = \"avc\"\n[[audio]]\ncodec = \
-                 \"ac3\"\nchannels = {channels}"
-            ));
-            assert!(matches!(err, ResolveError::Channels { .. }), "{err}");
-        }
     }
 
     #[test]
@@ -788,27 +724,6 @@ mod tests {
             err.to_string(),
             "audio track 1: opus can't carry channel layout 2.1"
         );
-        let err = error(
-            "[[video]]\ncodec = \"avc\"\n[[audio]]\ncodec = \
-             \"opus\"\nchannels = 9",
-        );
-        assert_eq!(
-            err.to_string(),
-            "audio track 1: opus has no channel layout with 9 channels"
-        );
-    }
-
-    #[test]
-    fn channel_counts_take_the_codecs_layout() {
-        // The usual 3-channel layout is 2.1, which Opus can't carry.
-        let file = resolved(
-            "[[video]]\ncodec = \"avc\"\n[[audio]]\ncodec = \
-             \"opus\"\nchannels = 3",
-        );
-        let Params::Audio(audio) = &file.tracks[1].params else {
-            panic!("expected audio");
-        };
-        assert_eq!(audio.layout, ChannelLayout::Surround);
     }
 
     #[test]

@@ -61,7 +61,6 @@ Video:
 - Colour transfer
 - Dolby vision profile
 Audio:
-- Channels (int, e.g. 6)
 - Channel layout (str, e.g. "5.1")
 Attachment (don't include "all"):
 - Name
