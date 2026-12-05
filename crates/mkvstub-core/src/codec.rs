@@ -143,7 +143,7 @@ impl Codec {
     }
 
     /// Other accepted spellings, besides the canonical name.
-    const fn aliases(self) -> &'static [&'static str] {
+    pub(crate) const fn aliases(self) -> &'static [&'static str] {
         match self {
             Self::Avc => &["h264", "h.264"],
             Self::Hevc => &["h265", "h.265"],

@@ -13,6 +13,10 @@ use thiserror::Error;
 
 use crate::codec::Codec;
 
+/// Where the JSON Schema for spec files is published: the committed
+/// `schema/mkvstub.schema.json` on the default branch.
+pub const SCHEMA_URL: &str = "https://raw.githubusercontent.com/alpha-tango-kilo/mkvstub/main/schema/mkvstub.schema.json";
+
 /// Tags, keyed by tag name, in the order given.
 ///
 /// A key holding a plain string uses the shorthand form: the key may start
@@ -21,6 +25,7 @@ use crate::codec::Codec;
 pub type Tags = IndexMap<String, TagValue>;
 
 /// A tag's value, in shorthand or explicit form.
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum TagValue {
@@ -31,6 +36,7 @@ pub enum TagValue {
 }
 
 /// The explicit form of a tag, for names that contain `-`.
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ExplicitTag {
@@ -46,6 +52,7 @@ pub struct ExplicitTag {
 /// Track numbers (Matroska's `TrackNumber`) are assigned in a fixed order:
 /// video tracks first, then audio, then subtitles, each in the order given.
 /// The separate arrays don't record how the kinds were interleaved.
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Spec {
@@ -70,6 +77,7 @@ pub struct Spec {
 }
 
 /// A video track.
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Video {
@@ -120,6 +128,7 @@ pub struct Video {
 }
 
 /// An audio track.
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Audio {
@@ -146,6 +155,7 @@ pub struct Audio {
 }
 
 /// A subtitle track.
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Subtitle {
@@ -171,6 +181,7 @@ pub struct Subtitle {
 /// An attached file.
 ///
 /// Only its metadata is given; mkvstub writes stub content.
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Attachment {
@@ -187,6 +198,7 @@ pub struct Attachment {
 /// own arrangement. `5.1` is back surrounds in Opus but side surrounds in
 /// FLAC (ffmpeg's `5.1` and `5.1(side)`), and `4.0` is quad in Opus but
 /// left, right, centre and back centre in AAC.
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ChannelLayout {
     /// Mono.
@@ -415,6 +427,7 @@ impl<'de> Deserialize<'de> for FrameRate {
 }
 
 /// An HEVC tier.
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(
     Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize,
 )]
@@ -597,6 +610,7 @@ impl<'de> Deserialize<'de> for DvProfile {
 }
 
 /// Colour space: which matrix turns the coded samples into RGB.
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(
     Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize,
 )]
@@ -618,6 +632,7 @@ pub enum ColourSpace {
 }
 
 /// Colour transfer characteristics (the transfer function).
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ColourTransfer {

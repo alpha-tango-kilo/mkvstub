@@ -24,8 +24,10 @@ indexmap = { version = "2", features = ["serde"] }
 oxilangtag = "0.1"
 pyo3 = "0.30"
 pythonize = "0.30"
+schemars = { version = "1.2", features = ["indexmap2", "preserve_order"] }
 rust_iso639 = "0.1"
 serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 thiserror = "2"
 toml = { version = "1.2", features = ["preserve_order"] }
 webm-iterable = "0.7"

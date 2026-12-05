@@ -6,7 +6,10 @@ use std::{
     process::{Command, Output},
 };
 
-use mkvstub_core::{build, spec::Spec};
+use mkvstub_core::{
+    build,
+    spec::{SCHEMA_URL, Spec},
+};
 
 /// A fresh directory for one test.
 fn directory(name: &str) -> PathBuf {
@@ -31,8 +34,12 @@ fn mkv2toml(args: &[&Path]) -> Output {
         .unwrap()
 }
 
+/// Whether the text is the spec for [`mkv`]'s files, linked to the
+/// schema.
 fn is_spec(text: &str) -> bool {
-    text.starts_with("[[video]]\ncodec = \"avc\"\n")
+    text.starts_with(&format!(
+        "#:schema {SCHEMA_URL}\n\n[[video]]\ncodec = \"avc\"\n"
+    ))
 }
 
 #[test]

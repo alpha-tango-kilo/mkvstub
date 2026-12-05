@@ -17,6 +17,11 @@ dev:
     uv sync
     uv run maturin develop --uv
 
+# Regenerate the JSON Schema for spec files
+schema:
+    mkdir --parents schema
+    MKVSTUB_UPDATE_SCHEMA=1 cargo test --package mkvstub-core schema_is_up_to_date
+
 # Format Rust and Python
 fmt:
     cargo +nightly fmt --all

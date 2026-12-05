@@ -10,7 +10,10 @@ use std::{
 };
 
 use clap::{CommandFactory, Parser, error::ErrorKind};
-use mkvstub_core::read::{Options, ReadError, read};
+use mkvstub_core::{
+    read::{Options, ReadError, read},
+    spec::SCHEMA_URL,
+};
 use thiserror::Error;
 
 /// Turn MKV files into mkvstub TOML specs. Each spec is written next to its
@@ -138,10 +141,12 @@ fn convert(
     for warning in &reading.warnings {
         eprintln!("warning: {}: {}", file.display(), message(warning));
     }
-    let toml = reading.spec.to_toml().map_err(|source| CliError::Toml {
+    let spec = reading.spec.to_toml().map_err(|source| CliError::Toml {
         path: file.to_owned(),
         source,
     })?;
+    // Editors such as Taplo and Tombi find the schema from this line.
+    let toml = format!("#:schema {SCHEMA_URL}\n\n{spec}");
     match output {
         Output::Stdout => print!("{toml}"),
         Output::File(path, overwrite) => {

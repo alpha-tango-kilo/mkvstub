@@ -9,6 +9,8 @@ pub mod lang;
 pub mod params;
 pub mod read;
 pub mod resolve;
+#[cfg(test)]
+mod schema;
 pub mod spec;
 pub mod tags;
 pub mod write;
