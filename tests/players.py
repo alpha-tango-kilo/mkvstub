@@ -212,26 +212,41 @@ def mkvmerge_identify(path: Path) -> dict[str, Any]:
     return json.loads(_run(["mkvmerge", "-J", str(path)]).stdout)
 
 
-def mkvmerge_remux(path: Path, output: Path) -> None:
-    """Remux a file with mkvmerge, without its statistics tags."""
+def mkvmerge_remux(path: Path, output: Path, *, statistics: bool = False) -> None:
+    """Remux a file with mkvmerge, with or without its statistics tags."""
+    flags = [] if statistics else ["--disable-track-statistics-tags"]
+    subprocess.run(
+        ["mkvmerge", "--quiet", *flags, "--output", str(output), str(path)],
+        timeout=TIMEOUT,
+        check=True,
+    )
+
+
+def ffmpeg_remux(path: Path, output: Path) -> None:
+    """Remux a file with ffmpeg, copying every stream."""
     subprocess.run(
         [
-            "mkvmerge",
-            "--quiet",
-            "--disable-track-statistics-tags",
-            "--output",
-            str(output),
+            "ffmpeg",
+            "-v",
+            "error",
+            "-nostdin",
+            "-i",
             str(path),
+            "-map",
+            "0",
+            "-c",
+            "copy",
+            str(output),
         ],
         timeout=TIMEOUT,
         check=True,
     )
 
 
-def mkv2toml(path: Path) -> tuple[str, list[str]]:
+def mkv2toml(path: Path, *flags: str) -> tuple[str, list[str]]:
     """The spec mkv2toml reads from a file, and its warnings."""
     result = subprocess.run(
-        [str(MKV2TOML), "--output", "-", str(path)],
+        [str(MKV2TOML), *flags, "--output", "-", str(path)],
         capture_output=True,
         text=True,
         timeout=TIMEOUT,

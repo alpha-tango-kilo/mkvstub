@@ -44,6 +44,16 @@ use crate::{
 };
 pub use crate::{codecs::ParamWarning, dolby_vision::RecordError};
 
+/// How to read a file.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Options {
+    /// Leave out the tags muxers add on their own: mkvmerge's statistics
+    /// tags (those `_STATISTICS_TAGS` lists, such as `BPS` and `DURATION`,
+    /// and the `_STATISTICS_*` tags themselves), and ffmpeg's `ENCODER`
+    /// tags and track `DURATION` tags.
+    pub skip_statistics: bool,
+}
+
 /// A file read back as a spec.
 #[derive(Debug)]
 pub struct Reading {
@@ -312,7 +322,10 @@ pub enum ReadError {
 }
 
 /// Reads an MKV file as a spec.
-pub fn read(mut file: impl Read + Seek) -> Result<Reading, ReadError> {
+pub fn read(
+    mut file: impl Read + Seek,
+    options: Options,
+) -> Result<Reading, ReadError> {
     let ebml = header(&mut file)?
         .filter(|header| header.id == id(&MatroskaSpec::Ebml(Master::Start)))
         .ok_or(ReadError::NotEbml)?;
@@ -392,11 +405,17 @@ pub fn read(mut file: impl Read + Seek) -> Result<Reading, ReadError> {
     }
 
     let mut reader = Reader {
+        options,
         first_frames,
         ..Reader::default()
     };
-    // Tracks first, so tags can find the tracks they target.
-    elements.sort_by_key(|element| !matches!(element, MatroskaSpec::Tracks(_)));
+    // Info first, so tags know which muxer wrote the file, then tracks, so
+    // tags can find the tracks they target.
+    elements.sort_by_key(|element| match element {
+        MatroskaSpec::Info(_) => 0,
+        MatroskaSpec::Tracks(_) => 1,
+        _ => 2,
+    });
     for element in elements {
         match element {
             MatroskaSpec::Info(info) => reader.info(children_of(info)),
@@ -604,6 +623,9 @@ struct Reader {
     tracks: HashMap<u64, (TrackKind, usize)>,
     /// Audio tracks' first frames, by track number.
     first_frames: HashMap<u64, Vec<u8>>,
+    options: Options,
+    /// The `MuxingApp`.
+    muxing_app: String,
 }
 
 /// What a `TrackEntry` says, before it becomes a spec track.
@@ -633,8 +655,10 @@ impl Reader {
 
     fn info(&mut self, info: Vec<MatroskaSpec>) {
         for child in info {
-            if let MatroskaSpec::Title(title) = child {
-                self.spec.name = Some(title);
+            match child {
+                MatroskaSpec::Title(title) => self.spec.name = Some(title),
+                MatroskaSpec::MuxingApp(app) => self.muxing_app = app,
+                _ => {},
             }
         }
     }
@@ -1028,6 +1052,9 @@ impl Reader {
         }
         // A track UID of 0 means no track: the tags are the file's.
         track_uids.retain(|&uid| uid != 0);
+        if self.options.skip_statistics {
+            self.skip_statistics(&mut simple_tags, track_uids.is_empty());
+        }
         let tags: Vec<_> = simple_tags
             .into_iter()
             .filter_map(|simple| self.simple_tag(simple))
@@ -1046,6 +1073,43 @@ impl Reader {
             self.add_tags(&mut spec_tags, &tags);
             *self.track_tags(kind, index) = spec_tags;
         }
+    }
+
+    /// Leaves out the tags a muxer added on its own from one `Tag`'s
+    /// `SimpleTag`s.
+    fn skip_statistics(
+        &self,
+        simple_tags: &mut Vec<Vec<MatroskaSpec>>,
+        file: bool,
+    ) {
+        let name = |simple: &[MatroskaSpec]| {
+            simple.iter().find_map(|child| match child {
+                MatroskaSpec::TagName(name) => Some(name.clone()),
+                _ => None,
+            })
+        };
+        let value = |simple: &[MatroskaSpec]| {
+            simple.iter().find_map(|child| match child {
+                MatroskaSpec::TagString(value) => Some(value.clone()),
+                _ => None,
+            })
+        };
+        // mkvmerge lists its statistics tags in `_STATISTICS_TAGS`.
+        let listed = simple_tags
+            .iter()
+            .find(|simple| name(simple).as_deref() == Some("_STATISTICS_TAGS"))
+            .and_then(|simple| value(simple))
+            .unwrap_or_default();
+        let listed: Vec<_> = listed.split_whitespace().collect();
+        let ffmpeg = self.muxing_app.starts_with("Lavf");
+        simple_tags.retain(|simple| {
+            let name = name(simple).unwrap_or_default();
+            let mkvmerge =
+                name.starts_with("_STATISTICS_") || listed.contains(&&*name);
+            let ffmpeg =
+                ffmpeg && (name == "ENCODER" || (name == "DURATION" && !file));
+            !mkvmerge && !ffmpeg
+        });
     }
 
     /// One `SimpleTag`, if a spec can hold it.
@@ -1199,7 +1263,7 @@ mod tests {
     }
 
     fn read_bytes(bytes: &[u8]) -> Reading {
-        read(Cursor::new(bytes)).unwrap()
+        read(Cursor::new(bytes), Options::default()).unwrap()
     }
 
     /// Builds a spec, reads the file back, and checks that the spec read
@@ -1520,20 +1584,73 @@ mod tests {
         );
     }
 
+    /// Reads a file, leaving out statistics tags.
+    fn read_skipping_statistics(bytes: &[u8]) -> Reading {
+        let options = Options {
+            skip_statistics: true,
+        };
+        read(Cursor::new(bytes), options).unwrap()
+    }
+
+    #[test]
+    fn mkvmerge_statistics_can_be_left_out() {
+        let toml = r#"
+            [tags]
+            COMMENT = "kept"
+            [[video]]
+            codec = "avc"
+            [video.tags]
+            TITLE = "kept"
+            BPS = "47133"
+            DURATION = "00:00:00.120000000"
+            NUMBER_OF_FRAMES = "2"
+            _STATISTICS_WRITING_APP = "mkvmerge"
+            _STATISTICS_TAGS = "BPS DURATION NUMBER_OF_FRAMES"
+        "#;
+        let bytes = build(&spec(toml)).unwrap();
+        assert_eq!(read_bytes(&bytes).spec.video[0].tags.len(), 6);
+        let read = read_skipping_statistics(&bytes).spec;
+        assert_eq!(read.tags.keys().collect::<Vec<_>>(), ["COMMENT"]);
+        assert_eq!(read.video[0].tags.keys().collect::<Vec<_>>(), ["TITLE"]);
+    }
+
+    #[test]
+    fn ffmpeg_statistics_can_be_left_out() {
+        let toml = r#"
+            [tags]
+            ENCODER = "Lavf62.15.100"
+            DURATION = "file durations are kept"
+            [[video]]
+            codec = "avc"
+            [video.tags]
+            TITLE = "kept"
+            DURATION = "00:00:00.083000000"
+        "#;
+        // As if ffmpeg wrote it: its MuxingApp comes first.
+        let bytes = patched(toml, b"mkvstub", b"Lavf621");
+        let read = read_skipping_statistics(&bytes).spec;
+        assert_eq!(read.tags.keys().collect::<Vec<_>>(), ["DURATION"]);
+        assert_eq!(read.video[0].tags.keys().collect::<Vec<_>>(), ["TITLE"]);
+        // Other muxers' tags of the same names are kept.
+        let read = read_skipping_statistics(&build(&spec(toml)).unwrap()).spec;
+        assert_eq!(read.tags.len(), 2);
+        assert_eq!(read.video[0].tags.len(), 2);
+    }
+
     #[test]
     fn files_that_arent_matroska_are_errors() {
         assert!(matches!(
-            read(Cursor::new(b"RIFF....WAVE")),
+            read(Cursor::new(b"RIFF....WAVE"), Options::default()),
             Err(ReadError::Header(_) | ReadError::NotEbml)
         ));
         assert!(matches!(
-            read(Cursor::new(Vec::new())),
+            read(Cursor::new(Vec::new()), Options::default()),
             Err(ReadError::NotEbml)
         ));
         let bytes =
             patched("[[video]]\ncodec = \"avc\"\n", b"matroska", b"matrixxx");
         assert!(matches!(
-            read(Cursor::new(bytes)),
+            read(Cursor::new(bytes), Options::default()),
             Err(ReadError::DocType(doc_type)) if doc_type == "matrixxx"
         ));
     }
@@ -1543,7 +1660,7 @@ mod tests {
         let bytes = build(&spec("[[video]]\ncodec = \"avc\"\n")).unwrap();
         // Cut inside Tracks.
         assert!(matches!(
-            read(Cursor::new(&bytes[..80])),
+            read(Cursor::new(&bytes[..80]), Options::default()),
             Err(ReadError::Truncated)
         ));
     }

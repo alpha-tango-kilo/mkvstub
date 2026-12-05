@@ -10,7 +10,7 @@ use std::{
 };
 
 use clap::{CommandFactory, Parser, error::ErrorKind};
-use mkvstub_core::read::{ReadError, read};
+use mkvstub_core::read::{Options, ReadError, read};
 use thiserror::Error;
 
 /// Turn MKV files into mkvstub TOML specs. Each spec is written next to its
@@ -29,6 +29,11 @@ struct Args {
     /// Replace spec files that already exist.
     #[arg(short = 'f', long)]
     overwrite: bool,
+    /// Leave out the tags muxers add on their own: mkvmerge's statistics
+    /// tags (`BPS`, `DURATION`, `NUMBER_OF_FRAMES`, `NUMBER_OF_BYTES` and
+    /// `_STATISTICS_*`), and ffmpeg's `ENCODER` and track `DURATION` tags.
+    #[arg(long)]
+    skip_statistics: bool,
 }
 
 /// Where a spec goes.
@@ -96,7 +101,10 @@ fn main() -> ExitCode {
             Some(path) => Output::File(path.clone(), args.overwrite),
             None => Output::File(default_output(file), args.overwrite),
         };
-        if let Err(err) = convert(file, output) {
+        let options = Options {
+            skip_statistics: args.skip_statistics,
+        };
+        if let Err(err) = convert(file, output, options) {
             eprintln!("error: {}", message(&err));
             status = ExitCode::FAILURE;
         }
@@ -112,16 +120,21 @@ fn default_output(file: &Path) -> PathBuf {
 }
 
 /// Reads one file and writes its spec.
-fn convert(file: &Path, output: Output) -> Result<(), CliError> {
+fn convert(
+    file: &Path,
+    output: Output,
+    options: Options,
+) -> Result<(), CliError> {
     let opened = File::open(file).map_err(|source| CliError::Open {
         path: file.to_owned(),
         source,
     })?;
-    let reading =
-        read(BufReader::new(opened)).map_err(|source| CliError::Read {
+    let reading = read(BufReader::new(opened), options).map_err(|source| {
+        CliError::Read {
             path: file.to_owned(),
             source,
-        })?;
+        }
+    })?;
     for warning in &reading.warnings {
         eprintln!("warning: {}: {}", file.display(), message(warning));
     }

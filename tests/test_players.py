@@ -1,6 +1,7 @@
 """Every generated file must load and play cleanly in ffmpeg, mpv and VLC,
 and mkvmerge and ffprobe must read back what the spec says."""
 
+import tomllib
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -15,6 +16,7 @@ from players import (
     attachment_streams,
     ffmpeg_decode,
     ffmpeg_problems,
+    ffmpeg_remux,
     ffprobe,
     mkv2toml,
     mkvmerge_identify,
@@ -856,3 +858,62 @@ def test_mkv2toml_reads_mkvmerge_remuxes(path: Path, tmp_path: Path) -> None:
     remuxed = tmp_path / "remuxed.mkv"
     mkvmerge_remux(path, remuxed)
     assert mkv2toml(remuxed) == mkv2toml(path)
+
+
+# The statistics tags mkvmerge writes for every track, replacing any of the
+# same name.
+MKVMERGE_STATISTICS = {"BPS", "DURATION", "NUMBER_OF_FRAMES", "NUMBER_OF_BYTES"}
+
+
+def tags(spec: str) -> list[dict[str, Any]]:
+    """A spec's tags: the file's, then each track's."""
+    parsed = tomllib.loads(spec)
+    tracks = [
+        track
+        for kind in ("video", "audio", "subtitle")
+        for track in parsed.get(kind, [])
+    ]
+    return [parsed.get("tags", {}), *(track.get("tags", {}) for track in tracks)]
+
+
+def test_mkv2toml_skips_mkvmerge_statistics(path: Path, tmp_path: Path) -> None:
+    remuxed = tmp_path / "remuxed.mkv"
+    mkvmerge_remux(path, remuxed, statistics=True)
+    spec, warnings = mkv2toml(remuxed, "--skip-statistics")
+    original, original_warnings = mkv2toml(path)
+    assert warnings == original_warnings
+    # Everything but the tags reads the same.
+    without_tags = [tomllib.loads(text) for text in (spec, original)]
+    for parsed in without_tags:
+        parsed.pop("tags", None)
+        for kind in ("video", "audio", "subtitle"):
+            for track in parsed.get(kind, []):
+                track.pop("tags", None)
+    assert without_tags[0] == without_tags[1]
+    # Tags mkvmerge replaced with its own statistics are gone.
+    file_tags, *track_tags = tags(original)
+    expected = [
+        file_tags,
+        *(
+            {
+                key: value
+                for key, value in tags.items()
+                if key not in MKVMERGE_STATISTICS
+            }
+            for tags in track_tags
+        ),
+    ]
+    assert tags(spec) == expected
+
+
+def test_mkv2toml_skips_ffmpeg_statistics(
+    case: Case, path: Path, tmp_path: Path
+) -> None:
+    """ffmpeg changes more than tags (it drops BCP-47 languages and flags
+    tracks default), so only the tags are compared."""
+    if case.id == "webvtt":
+        pytest.skip("ffmpeg can't remux S_TEXT/WEBVTT, which it doesn't know")
+    remuxed = tmp_path / "remuxed.mkv"
+    ffmpeg_remux(path, remuxed)
+    spec, _ = mkv2toml(remuxed, "--skip-statistics")
+    assert tags(spec) == tags(mkv2toml(path)[0])
