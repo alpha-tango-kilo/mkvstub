@@ -8,6 +8,7 @@ publish = false
 [dependencies]
 bitstream-io.workspace = true
 crc.workspace = true
+dolby_vision.workspace = true
 indexmap.workspace = true
 mp4-atom.workspace = true
 oxilangtag.workspace = true

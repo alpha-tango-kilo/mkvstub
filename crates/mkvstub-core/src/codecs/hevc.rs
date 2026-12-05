@@ -19,6 +19,7 @@ use super::{
     cabac::{Context, Encoder},
 };
 use crate::{
+    dolby_vision,
     params::{CodecParams, HevcLevel, HevcProfile},
     resolve::{Params, Track, Video},
     spec::HevcTier,
@@ -95,20 +96,26 @@ impl CodecImpl for Hevc {
 
     /// The IDR and P frames, each lasting half the duration: one frame at
     /// the track's frame rate.
+    ///
+    /// With Dolby Vision, each frame's RPU follows its slice.
     fn frames(&self, track: &Track, duration_ns: u64) -> Vec<Frame> {
         let video = Settings::of(track).video;
-        vec![
-            Frame {
-                data: length_prefixed(&slice(video, true)),
-                duration_ns: duration_ns / 2,
-                keyframe: true,
-            },
-            Frame {
-                data: length_prefixed(&slice(video, false)),
-                duration_ns: duration_ns / 2,
-                keyframe: false,
-            },
-        ]
+        let rpus = dolby_vision::hevc_nal_units(video, 2);
+        [true, false]
+            .into_iter()
+            .enumerate()
+            .map(|(i, intra)| {
+                let mut data = length_prefixed(&slice(video, intra));
+                if let Some(rpu) = rpus.get(i) {
+                    data.extend(length_prefixed(rpu));
+                }
+                Frame {
+                    data,
+                    duration_ns: duration_ns / 2,
+                    keyframe: intra,
+                }
+            })
+            .collect()
     }
 }
 

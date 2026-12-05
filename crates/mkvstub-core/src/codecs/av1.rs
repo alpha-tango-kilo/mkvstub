@@ -19,6 +19,7 @@ use super::{
     symbol::Encoder,
 };
 use crate::{
+    dolby_vision,
     params::{Av1Level, CodecParams},
     resolve::{Params, Track, Video},
     spec::DvProfile,
@@ -29,7 +30,11 @@ pub(crate) struct Av1;
 
 /// OBU types.
 const OBU_SEQUENCE_HEADER: u8 = 1;
+const OBU_METADATA: u8 = 5;
 const OBU_FRAME: u8 = 6;
+
+/// The `metadata_type` of ITU-T T.35 metadata, as a 1-byte LEB128.
+const METADATA_TYPE_ITUT_T35: u8 = 4;
 
 /// Superblocks are 64x64: 16 4x4 "mode info" units.
 const SB_MI_LOG2: u32 = 4;
@@ -142,21 +147,30 @@ impl CodecImpl for Av1 {
 
     /// Two key frames, each lasting half the duration: one frame at the
     /// track's frame rate.
+    ///
+    /// With Dolby Vision, each frame's RPU is in a metadata OBU after the
+    /// sequence header.
     fn frames(&self, track: &Track, duration_ns: u64) -> Vec<Frame> {
         let (video, level) = settings(track);
-        let unit = [sequence_header(video, level), key_frame(video)].concat();
-        vec![
-            Frame {
-                data: unit.clone(),
-                duration_ns: duration_ns / 2,
-                keyframe: true,
-            },
-            Frame {
-                data: unit,
-                duration_ns: duration_ns / 2,
-                keyframe: true,
-            },
-        ]
+        let header = sequence_header(video, level);
+        let frame = key_frame(video);
+        let rpus = dolby_vision::av1_t35_payloads(video, 2);
+        (0..2)
+            .map(|i| {
+                let mut data = header.clone();
+                if let Some(rpu) = rpus.get(i) {
+                    // metadata_type 4, ITU-T T.35, then trailing bits.
+                    let payload = [&[METADATA_TYPE_ITUT_T35][..], rpu, &[0x80]];
+                    data.extend(obu(OBU_METADATA, &payload.concat()));
+                }
+                data.extend(&frame);
+                Frame {
+                    data,
+                    duration_ns: duration_ns / 2,
+                    keyframe: true,
+                }
+            })
+            .collect()
     }
 }
 

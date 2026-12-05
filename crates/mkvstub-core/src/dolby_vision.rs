@@ -1,11 +1,16 @@
-//! Dolby Vision's decoder configuration record, as Matroska stores it in a
-//! track's `BlockAdditionMapping` (the same record as MP4's `dvcC` and
-//! `dvvC` boxes).
+//! Dolby Vision: the decoder configuration record, as Matroska stores it in
+//! a track's `BlockAdditionMapping` (the same record as MP4's `dvcC` and
+//! `dvvC` boxes), and each frame's metadata, its RPU.
 //!
-//! The fields follow ffmpeg's encoder (`libavcodec/dovi_rpuenc.c`) and its
-//! Matroska muxer.
+//! The record's fields follow ffmpeg's encoder (`libavcodec/dovi_rpuenc.c`)
+//! and its Matroska muxer. The dolby_vision crate (from dovi_tool) generates
+//! the RPUs.
 
 use bitstream_io::{BigEndian, BitWrite, BitWriter};
+use dolby_vision::rpu::{
+    dovi_rpu::DoviRpu,
+    generate::{GenerateConfig, GenerateProfile, VideoShot},
+};
 
 use crate::{resolve::Video, spec::DvProfile};
 
@@ -78,6 +83,61 @@ pub(crate) fn configuration_record(
     w.into_writer()
 }
 
+/// The RPUs dolby_vision can generate for a profile: profile 5's (IPT, no
+/// fallback), 8.1's (HDR10) and 8.4's (HLG), which profile 10's variants
+/// share. It has none for 7, 8.2, 9 or 10.2.
+const fn generated(profile: DvProfile) -> Option<GenerateProfile> {
+    match profile {
+        DvProfile::P5 | DvProfile::P10_0 => Some(GenerateProfile::Profile5),
+        DvProfile::P8_1 | DvProfile::P10_1 => Some(GenerateProfile::Profile81),
+        DvProfile::P8_4 | DvProfile::P10_4 => Some(GenerateProfile::Profile84),
+        DvProfile::P7 | DvProfile::P8_2 | DvProfile::P9 | DvProfile::P10_2 => {
+            None
+        },
+    }
+}
+
+/// An RPU for each of a video track's frames, with dolby_vision's default
+/// metadata (a 1000-nit mastering display); none without Dolby Vision or
+/// for a profile it can't generate.
+fn rpus(video: &Video, frames: usize) -> Vec<DoviRpu> {
+    let Some(profile) = video.dv_profile.and_then(generated) else {
+        return Vec::new();
+    };
+    GenerateConfig {
+        profile,
+        length: frames,
+        // One shot: a single scene.
+        shots: vec![VideoShot {
+            duration: frames,
+            ..VideoShot::default()
+        }],
+        ..GenerateConfig::default()
+    }
+    .generate_rpu_list()
+    .expect("dolby_vision generates RPUs for its own profiles")
+}
+
+/// Each frame's RPU as an HEVC NAL unit of type 62 (unspecified), escaped.
+pub(crate) fn hevc_nal_units(video: &Video, frames: usize) -> Vec<Vec<u8>> {
+    rpus(video, frames)
+        .iter()
+        .map(|rpu| rpu.write_hevc_unspec62_nalu().expect("RPUs encode"))
+        .collect()
+}
+
+/// Each frame's RPU as the payload of an AV1 ITU-T T.35 metadata OBU,
+/// from its country code on.
+pub(crate) fn av1_t35_payloads(video: &Video, frames: usize) -> Vec<Vec<u8>> {
+    rpus(video, frames)
+        .iter()
+        .map(|rpu| {
+            rpu.write_av1_rpu_metadata_obu_t35_complete()
+                .expect("RPUs encode")
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -125,5 +185,29 @@ mod tests {
         assert_eq!(record[4] >> 4, 6);
         assert_eq!(block_add_id_type(DvProfile::P7), 0x6476_6343);
         assert_eq!(block_add_id_type(DvProfile::P10_1), 0x6476_7643);
+    }
+
+    #[test]
+    fn rpus_for_the_profiles_dolby_vision_generates() {
+        let with = |profile| Video {
+            dv_profile: Some(profile),
+            ..Video::default()
+        };
+        for profile in [DvProfile::P5, DvProfile::P8_1, DvProfile::P8_4] {
+            let nal_units = hevc_nal_units(&with(profile), 2);
+            assert_eq!(nal_units.len(), 2, "{profile}");
+            // NAL unit type 62, then the RPU's 0x19 prefix.
+            assert_eq!(&nal_units[0][..3], &[0x7C, 0x01, 0x19]);
+        }
+        for profile in [DvProfile::P10_0, DvProfile::P10_1, DvProfile::P10_4] {
+            let payloads = av1_t35_payloads(&with(profile), 2);
+            assert_eq!(payloads.len(), 2, "{profile}");
+            // The United States' country code, then Dolby's provider code.
+            assert_eq!(&payloads[0][..3], &[0xB5, 0x00, 0x3B]);
+        }
+        for profile in [DvProfile::P7, DvProfile::P8_2, DvProfile::P9] {
+            assert!(hevc_nal_units(&with(profile), 2).is_empty(), "{profile}");
+        }
+        assert!(hevc_nal_units(&Video::default(), 2).is_empty());
     }
 }

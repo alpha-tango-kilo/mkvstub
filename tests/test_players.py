@@ -52,6 +52,8 @@ class Track:
     ffprobe_fields: dict[str, object] = field(default_factory=dict)
     # Track properties mkvmerge reports, e.g. default_duration.
     mkvmerge_fields: dict[str, object] = field(default_factory=dict)
+    # Whether each decoded frame carries Dolby Vision metadata (an RPU).
+    dolby_vision_rpus: bool = False
 
 
 @dataclass(frozen=True)
@@ -103,6 +105,8 @@ def dolby_vision_case(
     codec_id: str,
     ffprobe_codec: str,
     fields: dict[str, object],
+    *,
+    rpus: bool,
 ) -> Case:
     """A file with one Dolby Vision video track."""
     return Case(
@@ -115,6 +119,7 @@ def dolby_vision_case(
                 ffprobe_codec,
                 default=True,
                 ffprobe_fields=fields,
+                dolby_vision_rpus=rpus,
             )
         ],
     )
@@ -300,6 +305,15 @@ CASES = [
         "V_MPEGH/ISO/HEVC",
         "hevc",
         {"profile": "Main 10", "side_data_list": dolby_vision(8, 3, 1)},
+        rpus=True,
+    ),
+    dolby_vision_case(
+        "dolby-vision-5",
+        lambda: MkvBuilder().video(codec=codec.HEVC, dv_profile="5"),
+        "V_MPEGH/ISO/HEVC",
+        "hevc",
+        {"side_data_list": dolby_vision(5, 3, 0)},
+        rpus=True,
     ),
     dolby_vision_case(
         "dolby-vision-7-4k",
@@ -309,6 +323,8 @@ CASES = [
         "V_MPEGH/ISO/HEVC",
         "hevc",
         {"side_data_list": dolby_vision(7, 6, 6, el=True)},
+        # dolby_vision can't generate profile 7's RPUs.
+        rpus=False,
     ),
     dolby_vision_case(
         "dolby-vision-9",
@@ -316,6 +332,8 @@ CASES = [
         "V_MPEG4/ISO/AVC",
         "h264",
         {"pix_fmt": "yuv420p", "side_data_list": dolby_vision(9, 3, 2)},
+        # Nor profile 9's.
+        rpus=False,
     ),
     dolby_vision_case(
         "dolby-vision-10.0",
@@ -323,6 +341,15 @@ CASES = [
         "V_AV1",
         "av1",
         {"pix_fmt": "yuv420p10le", "side_data_list": dolby_vision(10, 3, 0)},
+        rpus=True,
+    ),
+    dolby_vision_case(
+        "dolby-vision-10.4",
+        lambda: MkvBuilder().video(codec=codec.AV1, dv_profile="10.4"),
+        "V_AV1",
+        "av1",
+        {"side_data_list": dolby_vision(10, 3, 4)},
+        rpus=True,
     ),
     Case(
         id="av1-odd-size",
@@ -648,6 +675,17 @@ def test_ffprobe(case: Case, path: Path) -> None:
             assert index in decoded, f"track {index + 1} wasn't decoded"
     subtitles = [t for t in case.tracks if t.kind == "subtitle" and t.ffprobe_codec]
     assert len([f for f in frames if f["media_type"] == "subtitle"]) == len(subtitles)
+    # Dolby Vision tracks carry an RPU in every frame, or none at all.
+    for index, track in enumerate(case.tracks):
+        own = [f for f in frames if f.get("stream_index") == index]
+        metadata = [
+            any(
+                data["side_data_type"] == "Dolby Vision Metadata"
+                for data in frame.get("side_data_list", [])
+            )
+            for frame in own
+        ]
+        assert metadata == [track.dolby_vision_rpus] * len(own)
 
 
 def test_tracks_last_about_as_long_as_the_file(case: Case, path: Path) -> None:
