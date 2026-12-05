@@ -11,16 +11,17 @@
 //! picture's edges.
 
 use bitstream_io::BitWrite;
-use mp4_atom::{Av1c, Encode};
+use mp4_atom::{Atom, Av1c, Encode};
 
 use super::{
-    CodecImpl, Frame,
+    CodecImpl, Frame, ParamWarning, ReadParams,
     bits::{self, Writer},
     symbol::Encoder,
 };
 use crate::{
+    codec::Codec,
     dolby_vision,
-    params::{Av1Level, CodecParams},
+    params::{Av1Level, Av1Profile, CodecParams},
     resolve::{Params, Track, Video},
     spec::DvProfile,
 };
@@ -143,6 +144,46 @@ impl CodecImpl for Av1 {
         av1c.encode(&mut record).expect("av1C fits in memory");
         // mp4-atom writes a whole box; Matroska wants only its body.
         Some(record.split_off(8))
+    }
+
+    /// The profile and level, from the av1C record.
+    fn read_params(
+        &self,
+        codec_private: Option<&[u8]>,
+        warnings: &mut Vec<ParamWarning>,
+    ) -> ReadParams {
+        let Some(av1c) = codec_private
+            .and_then(|mut body| Av1c::decode_body(&mut body).ok())
+        else {
+            warnings.push(ParamWarning::Record { record: "av1C" });
+            return ReadParams::default();
+        };
+        // Main is seq_profile 0.
+        let profile = (av1c.seq_profile == 0).then_some(Av1Profile::Main);
+        if profile.is_none() {
+            warnings.push(ParamWarning::Profile {
+                codec: Codec::Av1,
+                profile_idc: av1c.seq_profile,
+            });
+        }
+        if av1c.seq_tier_0 {
+            warnings.push(ParamWarning::Tier { codec: Codec::Av1 });
+        }
+        let level_idx = av1c.seq_level_idx_0;
+        let level = Av1Level::ALL
+            .iter()
+            .find(|level| self::level_idx(**level) == level_idx);
+        if level.is_none() {
+            warnings.push(ParamWarning::Level {
+                codec: Codec::Av1,
+                level_idc: level_idx,
+            });
+        }
+        ReadParams {
+            profile: profile.map(Av1Profile::name),
+            level: level.map(|level| level.name()),
+            ..ReadParams::default()
+        }
     }
 
     /// Two key frames, each lasting half the duration: one frame at the
@@ -629,6 +670,57 @@ mod tests {
             .map(|b| format!("{b:02x}"))
             .collect::<Vec<_>>()
             .join(" ")
+    }
+
+    #[test]
+    fn parameters_read_back() {
+        for level in Av1Level::ALL {
+            let track = track(&format!(
+                "[[video]]\ncodec = \"av1\"\nlevel = \"{level}\"\nwidth = \
+                 16\nheight = 16"
+            ));
+            let private = Av1.codec_private(&track, 0);
+            let mut warnings = Vec::new();
+            assert_eq!(
+                Av1.read_params(private.as_deref(), &mut warnings),
+                ReadParams {
+                    profile: Some("main"),
+                    level: Some(level.name()),
+                    ..ReadParams::default()
+                }
+            );
+            assert_eq!(warnings, []);
+        }
+    }
+
+    #[test]
+    fn unknown_parameters_are_left_out() {
+        let track =
+            track("[[video]]\ncodec = \"av1\"\nwidth = 16\nheight = 16");
+        let mut private = Av1.codec_private(&track, 0).unwrap();
+        // seq_profile 1 (High), then seq_level_idx 31 (no level) at the
+        // high tier.
+        private[1] = 1 << 5 | 31;
+        private[2] |= 0x80;
+        let mut warnings = Vec::new();
+        assert_eq!(
+            Av1.read_params(Some(&private), &mut warnings),
+            ReadParams::default()
+        );
+        assert_eq!(warnings, [
+            ParamWarning::Profile {
+                codec: Codec::Av1,
+                profile_idc: 1
+            },
+            ParamWarning::Tier { codec: Codec::Av1 },
+            ParamWarning::Level {
+                codec: Codec::Av1,
+                level_idc: 31
+            },
+        ]);
+        let mut warnings = Vec::new();
+        Av1.read_params(None, &mut warnings);
+        assert_eq!(warnings, [ParamWarning::Record { record: "av1C" }]);
     }
 
     #[test]

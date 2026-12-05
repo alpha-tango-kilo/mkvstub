@@ -73,6 +73,12 @@ pub enum ParamWarning {
         /// The profile's number in the stream, e.g. `profile_idc`.
         profile_idc: u8,
     },
+    /// The tier is high, which mkvstub only writes for HEVC.
+    #[error("{codec}'s high tier isn't one mkvstub writes; read as main")]
+    Tier {
+        /// The codec.
+        codec: Codec,
+    },
     /// The level isn't one of the codec's.
     #[error("{codec} level {level_idc} isn't a level; left out")]
     Level {

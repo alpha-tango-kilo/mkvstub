@@ -849,8 +849,6 @@ def test_vlc(path: Path) -> None:
 MKV2TOML_UNREAD = {
     "ac3-3.0",
     "ddp-3.0",
-    "av1-odd-size",
-    "av1-8k-tiles",
 }
 
 
