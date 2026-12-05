@@ -4,9 +4,10 @@ Build minimal reproducer MKV files for tests.
 
 Describe a file with a typed Python builder or a TOML spec, and mkvstub
 writes the smallest Matroska file that mpv, VLC and ffmpeg load and play
-without errors. Both front ends produce identical bytes. A separate
-command-line tool, `mkv2toml`, turns an existing MKV file back into a spec,
-so a file that breaks something can be boiled down to a reproducer.
+without errors. Both front ends produce identical bytes. Two command-line
+tools go with it: `mkv2toml` turns an existing MKV file back into a spec, so
+a file that breaks something can be boiled down to a reproducer, and
+`toml2mkv` builds a spec into a file without Python.
 
 ```py
 from mkvstub import MkvBuilder, codec
@@ -45,10 +46,10 @@ Add the Python library to a project with uv:
 uv add git+https://github.com/alpha-tango-kilo/mkvstub
 ```
 
-Install the `mkv2toml` command with cargo:
+Install the `mkv2toml` and `toml2mkv` commands with cargo:
 
 ```sh
-cargo install --locked --git https://github.com/alpha-tango-kilo/mkvstub mkv2toml
+cargo install --locked --git https://github.com/alpha-tango-kilo/mkvstub mkvstub-cli
 ```
 
 ## Python
@@ -155,6 +156,20 @@ add on their own: mkvmerge's statistics tags (`BPS`, `DURATION`,
 
 `mkv2toml` reads only a file's headers, plus its first few clusters when an
 audio track's layout is in its frames, so it's quick on large files.
+
+## `toml2mkv`
+
+```sh
+toml2mkv a.mkv.toml b.toml      # writes a.mkv and b.mkv
+toml2mkv a.toml -o file.mkv     # one spec, to a path of your choice
+toml2mkv a.toml -o -            # one spec, to standard output
+```
+
+Each file is written next to its spec, with `.toml` replaced by `.mkv`, so
+`mkv2toml`'s `a.mkv.toml` builds back into `a.mkv`. As with `mkv2toml`, an
+existing file is only replaced with `-f`/`--overwrite`, and a spec that
+can't be built is reported without stopping the others. A spec that isn't
+valid is reported with the line at fault.
 
 ## Reference
 

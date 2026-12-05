@@ -45,7 +45,7 @@ test-py: dev
 
 # Run generated files through mpv, VLC, ffmpeg, mkvmerge and mkv2toml
 test-players: dev
-    cargo build --package mkv2toml
+    cargo build --package mkvstub-cli
     uv run pytest -m players
 
 # Everything

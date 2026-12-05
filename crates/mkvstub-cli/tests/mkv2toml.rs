@@ -13,7 +13,9 @@ use mkvstub_core::{
 
 /// A fresh directory for one test.
 fn directory(name: &str) -> PathBuf {
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join("mkv2toml")
+        .join(name);
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     dir
@@ -96,7 +98,7 @@ fn files_that_cant_be_read_dont_stop_the_others() {
     let output = mkv2toml(&[&missing, &a]);
     assert_eq!(output.status.code(), Some(1));
     let stderr = String::from_utf8(output.stderr).unwrap();
-    assert!(stderr.starts_with("error: couldn't open"), "{stderr}");
+    assert!(stderr.contains("couldn't open"), "{stderr}");
     assert!(is_spec(
         &fs::read_to_string(dir.join("a.mkv.toml")).unwrap()
     ));
@@ -113,7 +115,8 @@ fn existing_specs_are_kept_unless_overwriting() {
     assert_eq!(output.status.code(), Some(1));
     let stderr = String::from_utf8(output.stderr).unwrap();
     assert!(
-        stderr.contains("already exists (use --overwrite to replace it)"),
+        stderr.contains("already exists")
+            && stderr.contains("use --overwrite to replace it"),
         "{stderr}"
     );
     assert_eq!(fs::read_to_string(&spec).unwrap(), "mine");

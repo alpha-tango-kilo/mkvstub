@@ -3,7 +3,7 @@ resolver = "3"
 members = [
     "crates/mkvstub-core",
     "crates/mkvstub-py",
-    "crates/mkv2toml",
+    "crates/mkvstub-cli",
 ]
 
 [workspace.package]
@@ -20,6 +20,7 @@ ebml-iterable = "0.7"
 mkvstub-core = { path = "crates/mkvstub-core" }
 mp4-atom = "0.17"
 insta = "1.49"
+miette = { version = "7.6", features = ["fancy"] }
 indexmap = { version = "2", features = ["serde"] }
 oxilangtag = "0.1"
 pyo3 = "0.30"
