@@ -79,6 +79,30 @@ pub enum ParamWarning {
         /// The codec.
         codec: Codec,
     },
+    /// The first frame, which gives the layout, is missing or can't be
+    /// parsed.
+    #[error(
+        "the first {codec} frame is missing or malformed; the layout is taken \
+         from the channel count"
+    )]
+    Frame {
+        /// The codec.
+        codec: Codec,
+    },
+    /// The audio coding mode has no layout in mkvstub, e.g. AC-3's 2/1.
+    #[error(
+        "{codec} audio coding mode {acmod}{} has no layout in mkvstub; the \
+         layout is taken from the channel count",
+        if *.lfe { " with LFE" } else { "" }
+    )]
+    CodingMode {
+        /// The codec.
+        codec: Codec,
+        /// The `acmod`.
+        acmod: u8,
+        /// Whether there's an LFE channel.
+        lfe: bool,
+    },
     /// The level isn't one of the codec's.
     #[error("{codec} level {level_idc} isn't a level; left out")]
     Level {
@@ -87,6 +111,15 @@ pub enum ParamWarning {
         /// The level's number in the stream, e.g. `level_idc`.
         level_idc: u8,
     },
+}
+
+/// What a file stores for a track, for reading its codec parameters.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Stored<'a> {
+    /// The `CodecPrivate`.
+    pub codec_private: Option<&'a [u8]>,
+    /// The track's first frame.
+    pub first_frame: Option<&'a [u8]>,
 }
 
 /// What a codec contributes to a file.
@@ -107,11 +140,11 @@ pub(crate) trait CodecImpl {
         None
     }
 
-    /// Reads the parameters back from a track's `CodecPrivate`. Whatever
-    /// can't be read is left out, with a warning in `warnings`.
+    /// Reads the parameters back from what a file stores for a track.
+    /// Whatever can't be read is left out, with a warning in `warnings`.
     fn read_params(
         &self,
-        _codec_private: Option<&[u8]>,
+        _stored: Stored<'_>,
         _warnings: &mut Vec<ParamWarning>,
     ) -> ReadParams {
         ReadParams::default()
@@ -122,6 +155,25 @@ pub(crate) trait CodecImpl {
     /// whole frames, so a track may run a little past it, as in real files.
     /// The first is a keyframe; most codecs need only that one.
     fn frames(&self, track: &Track, duration_ns: u64) -> Vec<Frame>;
+}
+
+/// The layout a codec uses for a channel count when none is given: the
+/// usual layout for the count, if the codec can carry it, otherwise the
+/// codec's own layout with that many channels.
+pub(crate) fn layout_for_channels(
+    codec: Codec,
+    channels: u8,
+) -> Option<ChannelLayout> {
+    let supported = implementation(codec)
+        .map_or(&ChannelLayout::ALL[..], |codec| codec.channel_layouts());
+    ChannelLayout::for_channels(channels)
+        .filter(|layout| supported.contains(layout))
+        .or_else(|| {
+            supported
+                .iter()
+                .copied()
+                .find(|layout| layout.channels() == channels)
+        })
 }
 
 /// The implementation for a codec, or none for an unsupported codec.

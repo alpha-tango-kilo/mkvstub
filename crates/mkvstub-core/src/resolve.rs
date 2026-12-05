@@ -623,21 +623,13 @@ fn resolve_audio(
         (_, Some(layout)) => layout,
         (channels, None) => {
             let channels = channels.unwrap_or(defaults::CHANNELS);
-            // The usual layout for the count, if the codec can carry it;
-            // otherwise the codec's own layout with that many channels.
-            ChannelLayout::for_channels(channels)
-                .filter(|layout| supported.contains(layout))
-                .or_else(|| {
-                    supported
-                        .iter()
-                        .copied()
-                        .find(|layout| layout.channels() == channels)
-                })
-                .ok_or(ResolveError::Channels {
+            codecs::layout_for_channels(audio.codec, channels).ok_or(
+                ResolveError::Channels {
                     track,
                     codec: audio.codec,
                     channels,
-                })?
+                },
+            )?
         },
     };
     Ok(Audio {

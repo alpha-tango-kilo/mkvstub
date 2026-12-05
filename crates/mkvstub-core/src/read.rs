@@ -5,10 +5,13 @@
 //!
 //! Only what a spec can describe is read. The segment's top-level elements
 //! are walked one at a time, and only `Info`, `Tracks`, `Tags` and
-//! `Attachments` are parsed; everything else, clusters included, is skipped
-//! by seeking past it, so reading a large file only touches its headers. An
-//! element of unknown size (a cluster from a live stream) can't be skipped
-//! that way, so its children are walked and skipped instead.
+//! `Attachments` are parsed. Clusters are entered only until each audio
+//! track's first frame is found, which gives the channel layout for codecs
+//! that don't store it in `CodecPrivate` (AC-3 and E-AC-3); everything else
+//! is skipped by seeking past it, so reading a large file only touches its
+//! start and its headers. An element of unknown size (a cluster from a live
+//! stream) can't be skipped that way, so its children are walked and skipped
+//! instead.
 //!
 //! Whatever a spec can't describe is left out with a warning: tracks of
 //! codecs mkvstub doesn't know, values with no spec equivalent, and tags
@@ -30,11 +33,12 @@ use webm_iterable::{
 
 use crate::{
     codec::{Codec, TrackKind},
-    codecs::{self, ReadParams},
+    codecs::{self, ReadParams, Stored},
     defaults, dolby_vision,
     lang::{Language, LanguageError},
     spec::{
-        self, ColourSpace, ColourTransfer, FrameRate, Spec, TagValue, Tags,
+        self, ChannelLayout, ColourSpace, ColourTransfer, FrameRate, Spec,
+        TagValue, Tags,
     },
     tags::{self, Tag},
 };
@@ -202,6 +206,34 @@ pub enum Warning {
         /// The `Channels`.
         channels: u64,
     },
+    /// An audio track's channel count has no layout for its codec.
+    #[error(
+        "track {track}'s {channels} channels have no {codec} layout in \
+         mkvstub; left out"
+    )]
+    NoLayout {
+        /// The track number.
+        track: u64,
+        /// The codec.
+        codec: Codec,
+        /// The `Channels`.
+        channels: u8,
+    },
+    /// An audio track's frames have a different number of channels than
+    /// the track says.
+    #[error(
+        "track {track} says it has {channels} channels, but its frames are \
+         {0}; read as {0}",
+        .layout.name()
+    )]
+    LayoutChannels {
+        /// The track number.
+        track: u64,
+        /// The layout the frames give.
+        layout: ChannelLayout,
+        /// The `Channels`.
+        channels: u8,
+    },
     /// Some of a track's codec parameters can't be read.
     #[error("track {track}'s codec parameters can't all be read")]
     Params {
@@ -305,6 +337,15 @@ pub fn read(mut file: impl Read + Seek) -> Result<Reading, ReadError> {
         Some(size) => Some(file.stream_position()? + size),
         None => None,
     };
+    let cluster = id(&MatroskaSpec::Cluster(Master::Start));
+    let blocks = [
+        id(&MatroskaSpec::SimpleBlock(Vec::new())),
+        id(&MatroskaSpec::BlockGroup(Master::Start)),
+    ];
+    // Audio tracks whose first frame hasn't been found yet.
+    let mut audio_tracks = Vec::new();
+    let mut first_frames = HashMap::new();
+    let mut clusters = 0;
     let wanted = [
         MatroskaSpec::Info(Master::Start),
         MatroskaSpec::Tracks(Master::Start),
@@ -322,8 +363,27 @@ pub fn read(mut file: impl Read + Seek) -> Result<Reading, ReadError> {
         let Some(header) = header(&mut file)? else {
             break;
         };
+        let needs_frames = !audio_tracks.is_empty();
         if wanted.contains(&header.id) {
-            elements.push(parse(&mut file, header)?);
+            let element = parse(&mut file, header)?;
+            if let MatroskaSpec::Tracks(Master::Full(entries)) = &element {
+                audio_tracks.extend(entries.iter().filter_map(audio_track));
+            }
+            elements.push(element);
+        } else if header.id == cluster
+            && needs_frames
+            && clusters < FRAME_CLUSTERS
+        {
+            // Entered: its blocks come next.
+            clusters += 1;
+        } else if blocks.contains(&header.id) && needs_frames {
+            if let Some((track, frame)) = first_frame(parse(&mut file, header)?)
+            {
+                if let Some(i) = audio_tracks.iter().position(|&t| t == track) {
+                    audio_tracks.swap_remove(i);
+                    first_frames.insert(track, frame);
+                }
+            }
         } else if let Some(size) = header.size {
             let size = i64::try_from(size).map_err(|_| ReadError::Truncated)?;
             file.seek(SeekFrom::Current(size))?;
@@ -331,7 +391,10 @@ pub fn read(mut file: impl Read + Seek) -> Result<Reading, ReadError> {
         // An element of unknown size is entered: its children come next.
     }
 
-    let mut reader = Reader::default();
+    let mut reader = Reader {
+        first_frames,
+        ..Reader::default()
+    };
     // Tracks first, so tags can find the tracks they target.
     elements.sort_by_key(|element| !matches!(element, MatroskaSpec::Tracks(_)));
     for element in elements {
@@ -362,6 +425,83 @@ pub fn read(mut file: impl Read + Seek) -> Result<Reading, ReadError> {
         }
     }
     Ok(reader.finish())
+}
+
+/// How many clusters are searched for audio tracks' first frames.
+const FRAME_CLUSTERS: usize = 16;
+
+/// A `TrackEntry`'s track number, if it's an audio track.
+fn audio_track(entry: &MatroskaSpec) -> Option<u64> {
+    let MatroskaSpec::TrackEntry(Master::Full(children)) = entry else {
+        return None;
+    };
+    let is_audio = children
+        .iter()
+        .any(|child| matches!(child, MatroskaSpec::TrackType(2)));
+    let number = children.iter().find_map(|child| match child {
+        MatroskaSpec::TrackNumber(number) => Some(*number),
+        _ => None,
+    });
+    number.filter(|_| is_audio)
+}
+
+/// The track number and first frame of a `SimpleBlock` or `BlockGroup`.
+fn first_frame(element: MatroskaSpec) -> Option<(u64, Vec<u8>)> {
+    let block = match element {
+        MatroskaSpec::SimpleBlock(data) => data,
+        MatroskaSpec::BlockGroup(group) => children_of(group)
+            .into_iter()
+            .find_map(|child| match child {
+                MatroskaSpec::Block(data) => Some(data),
+                _ => None,
+            })?,
+        _ => return None,
+    };
+    let (track, length) = read_vint(&block).ok()??;
+    // A 16-bit timestamp, then the flags.
+    let flags = *block.get(length + 2)?;
+    let mut at = length + 3;
+    let mut size = None;
+    let lacing = (flags >> 1) & 3;
+    if lacing != 0 {
+        let frames = usize::from(*block.get(at)?) + 1;
+        at += 1;
+        match lacing {
+            // Xiph: each size but the last as bytes summed up to the first
+            // under 255.
+            1 => {
+                for i in 1..frames {
+                    let mut lace = 0;
+                    loop {
+                        let byte = *block.get(at)?;
+                        at += 1;
+                        lace += usize::from(byte);
+                        if byte < 255 {
+                            break;
+                        }
+                    }
+                    if i == 1 {
+                        size = Some(lace);
+                    }
+                }
+            },
+            // EBML: the first size, then signed differences, each but the
+            // last.
+            3 => {
+                for i in 1..frames {
+                    let (lace, length) = read_vint(block.get(at..)?).ok()??;
+                    at += length;
+                    if i == 1 {
+                        size = Some(usize::try_from(lace).ok()?);
+                    }
+                }
+            },
+            // Fixed: every frame the same size.
+            _ => size = Some((block.len() - at) / frames),
+        }
+    }
+    let end = size.map_or(block.len(), |size| at + size);
+    Some((track, block.get(at..end)?.to_vec()))
 }
 
 /// An element's ID and size, and the bytes they were read from.
@@ -434,6 +574,7 @@ fn parse(
         MatroskaSpec::Tracks(Master::Start),
         MatroskaSpec::Tags(Master::Start),
         MatroskaSpec::Attachments(Master::Start),
+        MatroskaSpec::BlockGroup(Master::Start),
     ]);
     // Elements newer than webm-iterable's spec are read as raw bytes and
     // ignored, rather than failing the file.
@@ -461,6 +602,8 @@ struct Reader {
     warnings: Vec<Warning>,
     /// Each track's kind and index in the spec, by track UID.
     tracks: HashMap<u64, (TrackKind, usize)>,
+    /// Audio tracks' first frames, by track number.
+    first_frames: HashMap<u64, Vec<u8>>,
 }
 
 /// What a `TrackEntry` says, before it becomes a spec track.
@@ -479,6 +622,8 @@ struct Entry {
     video: Vec<MatroskaSpec>,
     audio: Vec<MatroskaSpec>,
     block_addition_mappings: Vec<Vec<MatroskaSpec>>,
+    /// The bytes header stripping removed from the start of each frame.
+    stripped_header: Vec<u8>,
 }
 
 impl Reader {
@@ -511,6 +656,7 @@ impl Reader {
             video: Vec::new(),
             audio: Vec::new(),
             block_addition_mappings: Vec::new(),
+            stripped_header: Vec::new(),
         };
         for child in children {
             match child {
@@ -541,6 +687,9 @@ impl Reader {
                 MatroskaSpec::Audio(audio) => entry.audio = children_of(audio),
                 MatroskaSpec::BlockAdditionMapping(mapping) => {
                     entry.block_addition_mappings.push(children_of(mapping));
+                },
+                MatroskaSpec::ContentEncodings(encodings) => {
+                    entry.stripped_header = stripped_header(encodings);
                 },
                 _ => {},
             }
@@ -715,9 +864,16 @@ impl Reader {
         let Some(implementation) = codecs::implementation(codec) else {
             return ReadParams::default();
         };
+        let first_frame = self
+            .first_frames
+            .get(&entry.number)
+            .map(|frame| [&entry.stripped_header[..], frame].concat());
+        let stored = Stored {
+            codec_private: entry.codec_private.as_deref(),
+            first_frame: first_frame.as_deref(),
+        };
         let mut warnings = Vec::new();
-        let params = implementation
-            .read_params(entry.codec_private.as_deref(), &mut warnings);
+        let params = implementation.read_params(stored, &mut warnings);
         for source in warnings {
             self.warn(Warning::Params { track, source });
         }
@@ -802,6 +958,31 @@ impl Reader {
                 None
             },
         };
+        let layout = match self.params(track, codec, entry).channel_layout {
+            Some(layout) => {
+                if let Some(channels) =
+                    channels.filter(|&channels| channels != layout.channels())
+                {
+                    self.warn(Warning::LayoutChannels {
+                        track,
+                        layout,
+                        channels,
+                    });
+                }
+                Some(layout)
+            },
+            None => channels.and_then(|channels| {
+                let layout = codecs::layout_for_channels(codec, channels);
+                if layout.is_none() {
+                    self.warn(Warning::NoLayout {
+                        track,
+                        codec,
+                        channels,
+                    });
+                }
+                layout
+            }),
+        };
         spec::Audio {
             codec,
             name: entry.name.clone(),
@@ -809,8 +990,8 @@ impl Reader {
             default: Some(entry.default),
             forced: Some(entry.forced),
             tags: Tags::new(),
-            channels,
-            channel_layout: None,
+            channels: layout.map(ChannelLayout::channels).or(channels),
+            channel_layout: layout,
         }
     }
 
@@ -964,6 +1145,37 @@ impl Reader {
             warnings: self.warnings,
         }
     }
+}
+
+/// The bytes a track's header stripping removed from each frame (Matroska's
+/// `ContentCompAlgo` 3), which mkvmerge once used for AC-3 and MP3.
+fn stripped_header(encodings: Master<MatroskaSpec>) -> Vec<u8> {
+    let mut stripped = Vec::new();
+    for encoding in children_of(encodings) {
+        let MatroskaSpec::ContentEncoding(encoding) = encoding else {
+            continue;
+        };
+        for child in children_of(encoding) {
+            let MatroskaSpec::ContentCompression(compression) = child else {
+                continue;
+            };
+            let mut algorithm = 0;
+            let mut settings = Vec::new();
+            for child in children_of(compression) {
+                match child {
+                    MatroskaSpec::ContentCompAlgo(value) => algorithm = value,
+                    MatroskaSpec::ContentCompSettings(value) => {
+                        settings = value
+                    },
+                    _ => {},
+                }
+            }
+            if algorithm == 3 {
+                stripped.extend(settings);
+            }
+        }
+    }
+    stripped
 }
 
 /// A track language's spec name, or the language and why it isn't valid.
@@ -1204,6 +1416,110 @@ mod tests {
         let (live, original) = (read_bytes(&live), read_bytes(&bytes));
         assert!(live.warnings.is_empty(), "{:?}", live.warnings);
         assert_eq!(live.spec, original.spec);
+    }
+
+    #[test]
+    fn dolby_digital_layouts_come_from_the_first_frame() {
+        for codec in ["ac3", "ddp"] {
+            for layout in ["2.1", "3.0"] {
+                let read = round_trip(&format!(
+                    "[[video]]\ncodec = \"avc\"\n[[audio]]\ncodec = \
+                     \"{codec}\"\nchannel_layout = \"{layout}\"\n"
+                ));
+                assert_eq!(
+                    read.audio[0].channel_layout.map(ChannelLayout::name),
+                    Some(layout)
+                );
+                assert_eq!(read.audio[0].channels, Some(3));
+            }
+        }
+    }
+
+    #[test]
+    fn laced_blocks_give_their_first_frame() {
+        // Track 1, timestamp 0, then the flags with the lacing in bits 1-2,
+        // then three frames of 3, 2 and 1 bytes.
+        let frames = [1, 2, 3, 4, 5, 6];
+        let block = |lacing: u8, sizes: &[u8]| {
+            let header = [0x81, 0, 0, lacing << 1, 2];
+            MatroskaSpec::SimpleBlock([&header[..], sizes, &frames].concat())
+        };
+        // Xiph: 3 and 2. EBML: 3, then -1 as a signed vint (bias 63).
+        for (lacing, sizes) in [(1, &[3, 2][..]), (3, &[0x83, 0xBE][..])] {
+            assert_eq!(
+                first_frame(block(lacing, sizes)),
+                Some((1, vec![1, 2, 3])),
+                "lacing {lacing}"
+            );
+        }
+        // Fixed: three frames of 2 bytes.
+        assert_eq!(first_frame(block(2, &[])), Some((1, vec![1, 2])));
+        // No lacing: the whole block is one frame.
+        let unlaced = MatroskaSpec::SimpleBlock(vec![0x82, 0, 0, 0x80, 9, 9]);
+        assert_eq!(first_frame(unlaced), Some((2, vec![9, 9])));
+    }
+
+    #[test]
+    fn stripped_headers_are_restored() {
+        // As mkvmerge once wrote AC-3: each frame without its sync word,
+        // which the track's header stripping restores.
+        let toml = "[[video]]\ncodec = \"avc\"\n[[audio]]\ncodec = \
+                    \"ac3\"\nchannel_layout = \"3.0\"\n";
+        let bytes = build(&spec(toml)).unwrap();
+        let mut stripped = Vec::new();
+        let mut writer = WebmWriter::new(&mut stripped);
+        for tag in WebmIterator::new(&bytes[..], &[
+            MatroskaSpec::TrackEntry(Master::Start),
+            MatroskaSpec::Cluster(Master::Start),
+        ]) {
+            let tag = match tag.unwrap() {
+                MatroskaSpec::TrackEntry(Master::Full(mut children))
+                    if children
+                        .contains(&MatroskaSpec::CodecID("A_AC3".into())) =>
+                {
+                    let compression = vec![
+                        MatroskaSpec::ContentCompAlgo(3),
+                        MatroskaSpec::ContentCompSettings(vec![0x0B, 0x77]),
+                    ];
+                    children.push(MatroskaSpec::ContentEncodings(
+                        Master::Full(vec![MatroskaSpec::ContentEncoding(
+                            Master::Full(vec![
+                                MatroskaSpec::ContentCompression(Master::Full(
+                                    compression,
+                                )),
+                            ]),
+                        )]),
+                    ));
+                    MatroskaSpec::TrackEntry(Master::Full(children))
+                },
+                MatroskaSpec::Cluster(Master::Full(children)) => {
+                    let children =
+                        children.into_iter().map(|child| match child {
+                            // Track 2's blocks: the sync word follows the
+                            // 4-byte block header.
+                            MatroskaSpec::SimpleBlock(mut data)
+                                if data[0] == 0x82 =>
+                            {
+                                assert_eq!(&data[4..6], [0x0B, 0x77]);
+                                data.drain(4..6);
+                                MatroskaSpec::SimpleBlock(data)
+                            },
+                            other => other,
+                        });
+                    MatroskaSpec::Cluster(Master::Full(children.collect()))
+                },
+                other => other,
+            };
+            writer.write(&tag).unwrap();
+        }
+        writer.flush().unwrap();
+        drop(writer);
+        let reading = read_bytes(&stripped);
+        assert!(reading.warnings.is_empty(), "{:?}", reading.warnings);
+        assert_eq!(
+            reading.spec.audio[0].channel_layout,
+            Some(ChannelLayout::Surround)
+        );
     }
 
     #[test]

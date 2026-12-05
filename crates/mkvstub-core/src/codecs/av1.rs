@@ -14,7 +14,7 @@ use bitstream_io::BitWrite;
 use mp4_atom::{Atom, Av1c, Encode};
 
 use super::{
-    CodecImpl, Frame, ParamWarning, ReadParams,
+    CodecImpl, Frame, ParamWarning, ReadParams, Stored,
     bits::{self, Writer},
     symbol::Encoder,
 };
@@ -149,10 +149,11 @@ impl CodecImpl for Av1 {
     /// The profile and level, from the av1C record.
     fn read_params(
         &self,
-        codec_private: Option<&[u8]>,
+        stored: Stored<'_>,
         warnings: &mut Vec<ParamWarning>,
     ) -> ReadParams {
-        let Some(av1c) = codec_private
+        let Some(av1c) = stored
+            .codec_private
             .and_then(|mut body| Av1c::decode_body(&mut body).ok())
         else {
             warnings.push(ParamWarning::Record { record: "av1C" });
@@ -682,7 +683,13 @@ mod tests {
             let private = Av1.codec_private(&track, 0);
             let mut warnings = Vec::new();
             assert_eq!(
-                Av1.read_params(private.as_deref(), &mut warnings),
+                Av1.read_params(
+                    Stored {
+                        codec_private: private.as_deref(),
+                        ..Stored::default()
+                    },
+                    &mut warnings
+                ),
                 ReadParams {
                     profile: Some("main"),
                     level: Some(level.name()),
@@ -704,7 +711,13 @@ mod tests {
         private[2] |= 0x80;
         let mut warnings = Vec::new();
         assert_eq!(
-            Av1.read_params(Some(&private), &mut warnings),
+            Av1.read_params(
+                Stored {
+                    codec_private: Some(&private),
+                    ..Stored::default()
+                },
+                &mut warnings
+            ),
             ReadParams::default()
         );
         assert_eq!(warnings, [
@@ -719,7 +732,7 @@ mod tests {
             },
         ]);
         let mut warnings = Vec::new();
-        Av1.read_params(None, &mut warnings);
+        Av1.read_params(Stored::default(), &mut warnings);
         assert_eq!(warnings, [ParamWarning::Record { record: "av1C" }]);
     }
 

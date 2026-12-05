@@ -14,7 +14,7 @@ use bitstream_io::BitWrite;
 use mp4_atom::{Atom, Avcc, AvccExt, Encode};
 
 use super::{
-    CodecImpl, Frame, ParamWarning, ReadParams,
+    CodecImpl, Frame, ParamWarning, ReadParams, Stored,
     bits::{self, ExpGolomb, Writer},
 };
 use crate::{
@@ -84,10 +84,11 @@ impl CodecImpl for Avc {
     /// The profile and level, from the avcC record.
     fn read_params(
         &self,
-        codec_private: Option<&[u8]>,
+        stored: Stored<'_>,
         warnings: &mut Vec<ParamWarning>,
     ) -> ReadParams {
-        let Some(avcc) = codec_private
+        let Some(avcc) = stored
+            .codec_private
             .and_then(|mut body| Avcc::decode_body(&mut body).ok())
         else {
             warnings.push(ParamWarning::Record { record: "avcC" });
@@ -405,7 +406,13 @@ mod tests {
                 let private = Avc.codec_private(&track, 83_416_666);
                 let mut warnings = Vec::new();
                 assert_eq!(
-                    Avc.read_params(private.as_deref(), &mut warnings),
+                    Avc.read_params(
+                        Stored {
+                            codec_private: private.as_deref(),
+                            ..Stored::default()
+                        },
+                        &mut warnings
+                    ),
                     ReadParams {
                         profile: Some(profile.name()),
                         level: Some(level.name()),
@@ -426,7 +433,13 @@ mod tests {
         private[3] = 99;
         let mut warnings = Vec::new();
         assert_eq!(
-            Avc.read_params(Some(&private), &mut warnings),
+            Avc.read_params(
+                Stored {
+                    codec_private: Some(&private),
+                    ..Stored::default()
+                },
+                &mut warnings
+            ),
             ReadParams::default()
         );
         assert_eq!(warnings, [
@@ -440,7 +453,7 @@ mod tests {
             },
         ]);
         let mut warnings = Vec::new();
-        Avc.read_params(None, &mut warnings);
+        Avc.read_params(Stored::default(), &mut warnings);
         assert_eq!(warnings, [ParamWarning::Record { record: "avcC" }]);
     }
 

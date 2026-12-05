@@ -844,21 +844,7 @@ def test_vlc(path: Path) -> None:
     assert vlc_problems(run) == []
 
 
-# Cases with codec parameters mkv2toml doesn't read yet: profiles and levels,
-# and channel layouts other than the usual one for their channel count.
-MKV2TOML_UNREAD = {
-    "ac3-3.0",
-    "ddp-3.0",
-}
-
-
-def test_mkv2toml_rebuilds_the_file(
-    case: Case, path: Path, request: pytest.FixtureRequest
-) -> None:
-    if case.id in MKV2TOML_UNREAD:
-        request.applymarker(
-            pytest.mark.xfail(reason="codec parameters aren't read", strict=True)
-        )
+def test_mkv2toml_rebuilds_the_file(path: Path) -> None:
     spec, warnings = mkv2toml(path)
     assert warnings == []
     assert MkvBuilder.from_toml(spec).build() == path.read_bytes()

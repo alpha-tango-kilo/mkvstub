@@ -6,11 +6,12 @@
 //! zero, which A/52 defines as "no mantissa bits at all": silence. The other
 //! five blocks reuse everything.
 
-use bitstream_io::{BigEndian, BitWrite, BitWriter};
+use bitstream_io::{BigEndian, BitRead, BitReader, BitWrite, BitWriter};
 use crc::{CRC_16_UMTS, Crc};
 
-use super::{CodecImpl, Frame};
+use super::{CodecImpl, Frame, ParamWarning, ReadParams, Stored};
 use crate::{
+    codec::Codec,
     resolve::{Params, Track},
     spec::ChannelLayout,
 };
@@ -71,6 +72,22 @@ pub(super) const FULL_BANDWIDTH_CHANNELS: [u8; 8] = [2, 1, 2, 3, 3, 4, 4, 5];
 impl CodecImpl for Ac3 {
     fn channel_layouts(&self) -> &'static [ChannelLayout] {
         &LAYOUTS
+    }
+
+    /// The layout, from the first frame.
+    fn read_params(
+        &self,
+        stored: Stored<'_>,
+        warnings: &mut Vec<ParamWarning>,
+    ) -> ReadParams {
+        ReadParams {
+            channel_layout: read_layout(
+                Codec::Ac3,
+                stored.first_frame,
+                warnings,
+            ),
+            ..ReadParams::default()
+        }
     }
 
     /// Enough frames to cover the file.
@@ -232,6 +249,61 @@ fn crc1(data: &[u8]) -> u16 {
     u16::try_from(crc).expect("a 16-bit remainder")
 }
 
+/// The layout of an AC-3 or E-AC-3 frame, from its audio coding mode and
+/// LFE flag.
+pub(super) fn read_layout(
+    codec: Codec,
+    frame: Option<&[u8]>,
+    warnings: &mut Vec<ParamWarning>,
+) -> Option<ChannelLayout> {
+    let Some((acmod, lfe)) =
+        frame.and_then(|frame| read_coding_mode(frame, codec == Codec::Ddp))
+    else {
+        warnings.push(ParamWarning::Frame { codec });
+        return None;
+    };
+    let layout = LAYOUTS
+        .into_iter()
+        .find(|&layout| coding_mode(layout) == (acmod, lfe));
+    if layout.is_none() {
+        warnings.push(ParamWarning::CodingMode { codec, acmod, lfe });
+    }
+    layout
+}
+
+/// A frame's `acmod` and `lfeon`, if it starts with a sync word.
+fn read_coding_mode(frame: &[u8], eac3: bool) -> Option<(u8, bool)> {
+    let mut r = BitReader::endian(frame, BigEndian);
+    (|| -> std::io::Result<Option<(u8, bool)>> {
+        if r.read::<16, u16>()? != 0x0B77 {
+            return Ok(None);
+        }
+        let acmod = if eac3 {
+            // strmtyp, substreamid, frmsiz, fscod, numblkscod or fscod2.
+            r.skip(2 + 3 + 11 + 2 + 2)?;
+            r.read::<3, u8>()?
+        } else {
+            // crc1, fscod, frmsizecod, bsid, bsmod.
+            r.skip(16 + 2 + 6 + 5 + 3)?;
+            let acmod = r.read::<3, u8>()?;
+            // cmixlev, surmixlev and dsurmod, when present.
+            if acmod & 1 != 0 && acmod != 1 {
+                r.skip(2)?;
+            }
+            if acmod & 4 != 0 {
+                r.skip(2)?;
+            }
+            if acmod == 2 {
+                r.skip(2)?;
+            }
+            acmod
+        };
+        Ok(Some((acmod, r.read_bit()?)))
+    })()
+    .ok()
+    .flatten()
+}
+
 pub(super) fn layout(track: &Track) -> ChannelLayout {
     match &track.params {
         Params::Audio(audio) => audio.layout,
@@ -242,6 +314,37 @@ pub(super) fn layout(track: &Track) -> ChannelLayout {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn layouts_read_back() {
+        for layout in LAYOUTS {
+            let mut warnings = Vec::new();
+            assert_eq!(
+                read_layout(Codec::Ac3, Some(&frame(layout)), &mut warnings),
+                Some(layout)
+            );
+            assert_eq!(warnings, []);
+        }
+        let mut warnings = Vec::new();
+        // Dual mono (1+1), acmod 0.
+        let mut dual_mono = frame(ChannelLayout::Stereo);
+        dual_mono[6] &= 0b0001_1111;
+        assert_eq!(
+            read_layout(Codec::Ac3, Some(&dual_mono), &mut warnings),
+            None
+        );
+        assert_eq!(read_layout(Codec::Ac3, Some(&[0; 8]), &mut warnings), None);
+        assert_eq!(read_layout(Codec::Ac3, None, &mut warnings), None);
+        assert_eq!(warnings, [
+            ParamWarning::CodingMode {
+                codec: Codec::Ac3,
+                acmod: 0,
+                lfe: false
+            },
+            ParamWarning::Frame { codec: Codec::Ac3 },
+            ParamWarning::Frame { codec: Codec::Ac3 },
+        ]);
+    }
 
     #[test]
     fn crcs_check_out() {

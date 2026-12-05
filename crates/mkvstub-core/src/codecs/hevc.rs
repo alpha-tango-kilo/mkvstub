@@ -14,7 +14,7 @@ use bitstream_io::BitWrite;
 use mp4_atom::{Atom, Encode, HvcCArray, Hvcc};
 
 use super::{
-    CodecImpl, Frame, ParamWarning, ReadParams,
+    CodecImpl, Frame, ParamWarning, ReadParams, Stored,
     bits::{self, ExpGolomb, Writer},
     cabac::{Context, Encoder},
 };
@@ -98,10 +98,11 @@ impl CodecImpl for Hevc {
     /// The profile, tier and level, from the hvcC record.
     fn read_params(
         &self,
-        codec_private: Option<&[u8]>,
+        stored: Stored<'_>,
         warnings: &mut Vec<ParamWarning>,
     ) -> ReadParams {
-        let Some(hvcc) = codec_private
+        let Some(hvcc) = stored
+            .codec_private
             .and_then(|mut body| Hvcc::decode_body(&mut body).ok())
         else {
             warnings.push(ParamWarning::Record { record: "hvcC" });
@@ -695,7 +696,13 @@ mod tests {
                     let private = Hevc.codec_private(&track, 0);
                     let mut warnings = Vec::new();
                     assert_eq!(
-                        Hevc.read_params(private.as_deref(), &mut warnings),
+                        Hevc.read_params(
+                            Stored {
+                                codec_private: private.as_deref(),
+                                ..Stored::default()
+                            },
+                            &mut warnings
+                        ),
                         ReadParams {
                             profile: Some(profile.name()),
                             tier: Some(tier),
@@ -718,7 +725,13 @@ mod tests {
         private[12] = 255;
         let mut warnings = Vec::new();
         assert_eq!(
-            Hevc.read_params(Some(&private), &mut warnings),
+            Hevc.read_params(
+                Stored {
+                    codec_private: Some(&private),
+                    ..Stored::default()
+                },
+                &mut warnings
+            ),
             ReadParams {
                 tier: Some(HevcTier::Main),
                 ..ReadParams::default()
@@ -735,7 +748,7 @@ mod tests {
             },
         ]);
         let mut warnings = Vec::new();
-        Hevc.read_params(None, &mut warnings);
+        Hevc.read_params(Stored::default(), &mut warnings);
         assert_eq!(warnings, [ParamWarning::Record { record: "hvcC" }]);
     }
 

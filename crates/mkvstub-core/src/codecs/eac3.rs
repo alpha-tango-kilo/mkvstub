@@ -10,12 +10,13 @@
 use bitstream_io::{BigEndian, BitWrite, BitWriter};
 
 use super::{
-    CodecImpl, Frame,
+    CodecImpl, Frame, ParamWarning, ReadParams, Stored,
     ac3::{
-        CRC_16, FRAME_NS, FULL_BANDWIDTH_CHANNELS, LAYOUTS, coding_mode, layout,
+        CRC_16, FRAME_NS, FULL_BANDWIDTH_CHANNELS, LAYOUTS, coding_mode,
+        layout, read_layout,
     },
 };
-use crate::{resolve::Track, spec::ChannelLayout};
+use crate::{codec::Codec, resolve::Track, spec::ChannelLayout};
 
 /// E-AC-3 audio.
 pub(crate) struct Eac3;
@@ -23,6 +24,22 @@ pub(crate) struct Eac3;
 impl CodecImpl for Eac3 {
     fn channel_layouts(&self) -> &'static [ChannelLayout] {
         &LAYOUTS
+    }
+
+    /// The layout, from the first frame.
+    fn read_params(
+        &self,
+        stored: Stored<'_>,
+        warnings: &mut Vec<ParamWarning>,
+    ) -> ReadParams {
+        ReadParams {
+            channel_layout: read_layout(
+                Codec::Ddp,
+                stored.first_frame,
+                warnings,
+            ),
+            ..ReadParams::default()
+        }
     }
 
     /// Enough frames to cover the file.
@@ -185,6 +202,18 @@ fn audio_block(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn layouts_read_back() {
+        for layout in LAYOUTS {
+            let mut warnings = Vec::new();
+            assert_eq!(
+                read_layout(Codec::Ddp, Some(&frame(layout)), &mut warnings),
+                Some(layout)
+            );
+            assert_eq!(warnings, []);
+        }
+    }
 
     #[test]
     fn frames_check_out() {
