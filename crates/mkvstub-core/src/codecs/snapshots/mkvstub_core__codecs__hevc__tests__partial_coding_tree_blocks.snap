@@ -1,0 +1,6 @@
+---
+source: crates/mkvstub-core/src/codecs/hevc.rs
+expression: "format!(\"IDR: {} bytes\\nP: {} bytes\", frames[0].data.len(),\nframes[1].data.len())"
+---
+IDR: 285 bytes
+P: 21 bytes

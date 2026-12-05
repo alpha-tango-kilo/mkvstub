@@ -493,8 +493,11 @@ fn resolve_video(
             });
         }
     }
-    // AVC crops a picture to its size in 2-pixel units for 4:2:0 video.
-    if video.codec == Codec::Avc && (width % 2 != 0 || height % 2 != 0) {
+    // AVC and HEVC crop a picture to its size in 2-pixel units for 4:2:0
+    // video.
+    if matches!(video.codec, Codec::Avc | Codec::Hevc)
+        && (width % 2 != 0 || height % 2 != 0)
+    {
         return Err(ResolveError::OddSize {
             track,
             codec: video.codec,
@@ -875,6 +878,8 @@ mod tests {
     #[test]
     fn avc_sizes_must_be_even() {
         let err = error("[[video]]\ncodec = \"avc\"\nwidth = 1919");
+        let hevc = error("[[video]]\ncodec = \"hevc\"\nheight = 1079");
+        assert!(matches!(hevc, ResolveError::OddSize { .. }), "{hevc}");
         assert_eq!(
             err.to_string(),
             "video track 1: avc needs an even width and height"

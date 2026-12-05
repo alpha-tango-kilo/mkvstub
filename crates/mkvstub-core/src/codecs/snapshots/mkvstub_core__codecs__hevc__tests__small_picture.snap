@@ -1,0 +1,7 @@
+---
+source: crates/mkvstub-core/src/codecs/hevc.rs
+expression: "format!(\"hvcC: {}\\nIDR: {}\\nP: {}\",\nhex(&Hevc.codec_private(&track, 0).unwrap()), hex(&frames[0].data),\nhex(&frames[1].data),)"
+---
+hvcC: 01 01 60 00 00 00 90 00 00 00 00 00 78 f0 00 fc fd f8 f8 00 00 0f 03 a0 00 01 00 17 40 01 0c 01 ff ff 01 60 00 00 03 00 90 00 00 03 00 00 03 00 78 ac 09 a1 00 01 00 1b 42 01 01 01 60 00 00 03 00 90 00 00 03 00 00 03 00 78 a0 88 45 eb 92 4a 04 b8 20 a2 00 01 00 07 44 01 c0 71 80 a4 80
+IDR: 00 00 00 06 26 01 af 2c 8c ff
+P: 00 00 00 07 02 01 d0 c5 c0 ca e0

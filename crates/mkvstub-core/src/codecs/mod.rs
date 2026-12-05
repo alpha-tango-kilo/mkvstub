@@ -6,8 +6,10 @@ mod ac3;
 mod ass;
 mod avc;
 mod bits;
+mod cabac;
 mod eac3;
 mod flac;
+mod hevc;
 mod mp3;
 mod mpeg4;
 mod opus;
@@ -64,6 +66,7 @@ pub(crate) fn implementation(codec: Codec) -> Option<&'static dyn CodecImpl> {
         Codec::Ass => Some(&ass::Ass),
         Codec::Avc => Some(&avc::Avc),
         Codec::Flac => Some(&flac::Flac),
+        Codec::Hevc => Some(&hevc::Hevc),
         Codec::Mp3 => Some(&mp3::Mp3),
         Codec::Mpeg4 => Some(&mpeg4::Mpeg4),
         Codec::Opus => Some(&opus::Opus),

@@ -446,11 +446,11 @@ mod tests {
 
     #[test]
     fn unimplemented_codecs_are_errors() {
-        let toml = format!("{VIDEO}[[video]]\ncodec = \"hevc\"");
+        let toml = format!("{VIDEO}[[video]]\ncodec = \"av1\"");
         let file = resolve(&Spec::from_toml(&toml).unwrap()).unwrap();
         assert!(matches!(
             write(&file),
-            Err(WriteError::NotImplemented(Codec::Hevc))
+            Err(WriteError::NotImplemented(Codec::Av1))
         ));
     }
 }

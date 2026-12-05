@@ -232,6 +232,49 @@ CASES = [
         ],
     ),
     Case(
+        id="hevc",
+        build=lambda: MkvBuilder().video(codec=codec.HEVC),
+        tracks=[
+            Track(
+                "video",
+                "V_MPEGH/ISO/HEVC",
+                "hevc",
+                default=True,
+                ffprobe_fields={
+                    "profile": "Main",
+                    "level": 120,
+                    "width": 1920,
+                    "height": 1080,
+                    "pix_fmt": "yuv420p",
+                    "r_frame_rate": "24000/1001",
+                },
+            )
+        ],
+    ),
+    Case(
+        id="hevc-main10-high-cropped",
+        build=lambda: MkvBuilder().video(
+            codec=codec.Hevc(profile="main10", tier="high", level="5.1"),
+            width=330,
+            height=250,
+        ),
+        tracks=[
+            Track(
+                "video",
+                "V_MPEGH/ISO/HEVC",
+                "hevc",
+                default=True,
+                ffprobe_fields={
+                    "profile": "Main 10",
+                    "level": 153,
+                    "width": 330,
+                    "height": 250,
+                    "pix_fmt": "yuv420p10le",
+                },
+            )
+        ],
+    ),
+    Case(
         id="mpeg4",
         build=lambda: MkvBuilder().video(codec=codec.MPEG4),
         tracks=[
