@@ -11,14 +11,15 @@
 //! vector prediction, deblocking, tiles and wavefronts.
 
 use bitstream_io::BitWrite;
-use mp4_atom::{Encode, HvcCArray, Hvcc};
+use mp4_atom::{Atom, Encode, HvcCArray, Hvcc};
 
 use super::{
-    CodecImpl, Frame,
+    CodecImpl, Frame, ParamWarning, ReadParams,
     bits::{self, ExpGolomb, Writer},
     cabac::{Context, Encoder},
 };
 use crate::{
+    codec::Codec,
     dolby_vision,
     params::{CodecParams, HevcLevel, HevcProfile},
     resolve::{Params, Track, Video},
@@ -92,6 +93,50 @@ impl CodecImpl for Hevc {
         hvcc.encode(&mut record).expect("hvcC fits in memory");
         // mp4-atom writes a whole box; Matroska wants only its body.
         Some(record.split_off(8))
+    }
+
+    /// The profile, tier and level, from the hvcC record.
+    fn read_params(
+        &self,
+        codec_private: Option<&[u8]>,
+        warnings: &mut Vec<ParamWarning>,
+    ) -> ReadParams {
+        let Some(hvcc) = codec_private
+            .and_then(|mut body| Hvcc::decode_body(&mut body).ok())
+        else {
+            warnings.push(ParamWarning::Record { record: "hvcC" });
+            return ReadParams::default();
+        };
+        let profile_idc = hvcc.general_profile_idc;
+        let profile = HevcProfile::ALL
+            .iter()
+            .find(|profile| self::profile_idc(**profile) == profile_idc);
+        if profile.is_none() {
+            warnings.push(ParamWarning::Profile {
+                codec: Codec::Hevc,
+                profile_idc,
+            });
+        }
+        let level_idc = hvcc.general_level_idc;
+        let level = HevcLevel::ALL
+            .iter()
+            .find(|level| self::level_idc(**level) == level_idc);
+        if level.is_none() {
+            warnings.push(ParamWarning::Level {
+                codec: Codec::Hevc,
+                level_idc,
+            });
+        }
+        ReadParams {
+            profile: profile.map(|profile| profile.name()),
+            tier: Some(if hvcc.general_tier_flag {
+                HevcTier::High
+            } else {
+                HevcTier::Main
+            }),
+            level: level.map(|level| level.name()),
+            ..ReadParams::default()
+        }
     }
 
     /// The IDR and P frames, each lasting half the duration: one frame at
@@ -628,6 +673,70 @@ mod tests {
             .map(|b| format!("{b:02x}"))
             .collect::<Vec<_>>()
             .join(" ")
+    }
+
+    #[test]
+    fn parameters_read_back() {
+        for profile in HevcProfile::ALL {
+            for level in HevcLevel::ALL {
+                for tier in [HevcTier::Main, HevcTier::High] {
+                    if tier == HevcTier::High && !level.has_high_tier() {
+                        continue;
+                    }
+                    let tier_name = match tier {
+                        HevcTier::Main => "main",
+                        HevcTier::High => "high",
+                    };
+                    let track = track(&format!(
+                        "[[video]]\ncodec = \"hevc\"\nprofile = \
+                         \"{profile}\"\ntier = \"{tier_name}\"\nlevel = \
+                         \"{level}\""
+                    ));
+                    let private = Hevc.codec_private(&track, 0);
+                    let mut warnings = Vec::new();
+                    assert_eq!(
+                        Hevc.read_params(private.as_deref(), &mut warnings),
+                        ReadParams {
+                            profile: Some(profile.name()),
+                            tier: Some(tier),
+                            level: Some(level.name()),
+                            ..ReadParams::default()
+                        }
+                    );
+                    assert_eq!(warnings, []);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn unknown_parameters_are_left_out() {
+        let track = track("[[video]]\ncodec = \"hevc\"");
+        let mut private = Hevc.codec_private(&track, 0).unwrap();
+        // Format range extensions (4), at general_level_idc 255.
+        private[1] = 4;
+        private[12] = 255;
+        let mut warnings = Vec::new();
+        assert_eq!(
+            Hevc.read_params(Some(&private), &mut warnings),
+            ReadParams {
+                tier: Some(HevcTier::Main),
+                ..ReadParams::default()
+            }
+        );
+        assert_eq!(warnings, [
+            ParamWarning::Profile {
+                codec: Codec::Hevc,
+                profile_idc: 4
+            },
+            ParamWarning::Level {
+                codec: Codec::Hevc,
+                level_idc: 255
+            },
+        ]);
+        let mut warnings = Vec::new();
+        Hevc.read_params(None, &mut warnings);
+        assert_eq!(warnings, [ParamWarning::Record { record: "hvcC" }]);
     }
 
     #[test]
