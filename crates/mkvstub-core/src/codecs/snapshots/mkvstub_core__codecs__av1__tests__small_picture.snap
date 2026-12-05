@@ -1,0 +1,6 @@
+---
+source: crates/mkvstub-core/src/codecs/av1.rs
+expression: "format!(\"av1C: {}\\nframe: {}\", hex(&Av1.codec_private(&track, 0).unwrap()),\nhex(&frames[0].data),)"
+---
+av1C: 81 08 0c 00 0a 09 00 00 00 40 cf fc 00 00 08
+frame: 0a 09 00 00 00 40 cf fc 00 00 08 32 07 19 80 00 00 00 75 c0

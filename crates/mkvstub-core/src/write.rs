@@ -23,7 +23,6 @@ use webm_iterable::{
 
 use crate::{
     attachments,
-    codec::Codec,
     codecs::{self, Frame},
     resolve::{Attachment, File, Params, Track},
     tags::Tag,
@@ -73,9 +72,6 @@ const TRACK_TYPE_SUBTITLE: u64 = 17;
 /// A file that can't be written.
 #[derive(Debug, Error)]
 pub enum WriteError {
-    /// A supported codec mkvstub doesn't implement yet.
-    #[error("{0} is not implemented yet")]
-    NotImplemented(Codec),
     /// The EBML writer failed.
     #[error("failed to encode the file")]
     Encode(#[from] TagWriterError),
@@ -89,7 +85,7 @@ pub fn write(file: &File) -> Result<Vec<u8>, WriteError> {
     let mut end_ns = 0;
     for track in &file.tracks {
         let codec = codecs::implementation(track.codec)
-            .ok_or(WriteError::NotImplemented(track.codec))?;
+            .expect("resolving rejects unsupported codecs");
         let duration_ns = VIDEO_FRAMES * frame_duration_ns(file);
         let frames = codec.frames(track, duration_ns);
         entries.push(track_entry(
@@ -442,15 +438,5 @@ mod tests {
             "tags = {{ A = \"b\" }}\n{VIDEO}[[subtitle]]\ncodec = \"srt\""
         );
         assert_eq!(build(&toml), build(&toml));
-    }
-
-    #[test]
-    fn unimplemented_codecs_are_errors() {
-        let toml = format!("{VIDEO}[[video]]\ncodec = \"av1\"");
-        let file = resolve(&Spec::from_toml(&toml).unwrap()).unwrap();
-        assert!(matches!(
-            write(&file),
-            Err(WriteError::NotImplemented(Codec::Av1))
-        ));
     }
 }

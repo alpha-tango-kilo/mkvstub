@@ -232,6 +232,56 @@ CASES = [
         ],
     ),
     Case(
+        id="av1",
+        build=lambda: MkvBuilder().video(codec=codec.AV1),
+        tracks=[
+            Track(
+                "video",
+                "V_AV1",
+                "av1",
+                default=True,
+                ffprobe_fields={
+                    "profile": "Main",
+                    "level": 8,
+                    "width": 1920,
+                    "height": 1080,
+                    "pix_fmt": "yuv420p",
+                    "r_frame_rate": "24000/1001",
+                },
+            )
+        ],
+    ),
+    Case(
+        id="av1-odd-size",
+        build=lambda: MkvBuilder().video(
+            codec=codec.Av1(level="5.1"), width=331, height=249
+        ),
+        tracks=[
+            Track(
+                "video",
+                "V_AV1",
+                "av1",
+                default=True,
+                ffprobe_fields={"level": 13, "width": 331, "height": 249},
+            )
+        ],
+    ),
+    Case(
+        id="av1-8k-tiles",
+        build=lambda: MkvBuilder().video(
+            codec=codec.Av1(level="6.0"), width=7680, height=4320
+        ),
+        tracks=[
+            Track(
+                "video",
+                "V_AV1",
+                "av1",
+                default=True,
+                ffprobe_fields={"level": 16, "width": 7680, "height": 4320},
+            )
+        ],
+    ),
+    Case(
         id="hevc",
         build=lambda: MkvBuilder().video(codec=codec.HEVC),
         tracks=[

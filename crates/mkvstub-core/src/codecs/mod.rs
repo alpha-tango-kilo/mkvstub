@@ -4,6 +4,7 @@
 mod aac;
 mod ac3;
 mod ass;
+mod av1;
 mod avc;
 mod bits;
 mod cabac;
@@ -15,6 +16,7 @@ mod mpeg4;
 mod opus;
 mod pgs;
 mod srt;
+mod symbol;
 mod vobsub;
 mod webvtt;
 
@@ -57,7 +59,7 @@ pub(crate) trait CodecImpl {
     fn frames(&self, track: &Track, duration_ns: u64) -> Vec<Frame>;
 }
 
-/// The implementation for a codec, if mkvstub has one yet.
+/// The implementation for a codec, or none for an unsupported codec.
 pub(crate) fn implementation(codec: Codec) -> Option<&'static dyn CodecImpl> {
     match codec {
         Codec::Aac => Some(&aac::Aac),
@@ -65,6 +67,7 @@ pub(crate) fn implementation(codec: Codec) -> Option<&'static dyn CodecImpl> {
         Codec::Ddp => Some(&eac3::Eac3),
         Codec::Ass => Some(&ass::Ass),
         Codec::Avc => Some(&avc::Avc),
+        Codec::Av1 => Some(&av1::Av1),
         Codec::Flac => Some(&flac::Flac),
         Codec::Hevc => Some(&hevc::Hevc),
         Codec::Mp3 => Some(&mp3::Mp3),
