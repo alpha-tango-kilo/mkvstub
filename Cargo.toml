@@ -36,3 +36,8 @@ undocumented_unsafe_blocks = "deny"
 
 [workspace.lints.rustdoc]
 broken_intra_doc_links = "deny"
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+strip = true
