@@ -139,6 +139,60 @@ param! {
     }
 }
 
+param! {
+    /// An H.265 profile.
+    HevcProfile, "hevc", "profile" {
+        /// Main: 8-bit 4:2:0, the default.
+        #[default]
+        Main = "main",
+        /// Main 10: 10-bit 4:2:0.
+        Main10 = "main10",
+    }
+}
+
+param! {
+    /// An H.265 level, named as in the standard's Table A.8.
+    HevcLevel, "hevc", "level" {
+        /// Level 1.
+        L1 = "1",
+        /// Level 2.
+        L2 = "2",
+        /// Level 2.1.
+        L2_1 = "2.1",
+        /// Level 3.
+        L3 = "3",
+        /// Level 3.1.
+        L3_1 = "3.1",
+        /// Level 4, the default.
+        #[default]
+        L4 = "4",
+        /// Level 4.1.
+        L4_1 = "4.1",
+        /// Level 5.
+        L5 = "5",
+        /// Level 5.1.
+        L5_1 = "5.1",
+        /// Level 5.2.
+        L5_2 = "5.2",
+        /// Level 6.
+        L6 = "6",
+        /// Level 6.1.
+        L6_1 = "6.1",
+        /// Level 6.2.
+        L6_2 = "6.2",
+    }
+}
+
+impl HevcLevel {
+    /// Whether the level has a high tier: levels 4 and above.
+    pub const fn has_high_tier(self) -> bool {
+        !matches!(
+            self,
+            Self::L1 | Self::L2 | Self::L2_1 | Self::L3 | Self::L3_1
+        )
+    }
+}
+
 /// A track's codec parameters.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CodecParams {
@@ -150,6 +204,15 @@ pub enum CodecParams {
         profile: AvcProfile,
         /// The level.
         level: AvcLevel,
+    },
+    /// H.265 parameters.
+    Hevc {
+        /// The profile.
+        profile: HevcProfile,
+        /// The tier.
+        tier: HevcTier,
+        /// The level.
+        level: HevcLevel,
     },
     /// A video codec whose parameters aren't typed yet, kept as given.
     Untyped {
@@ -174,6 +237,18 @@ mod tests {
         for level in AvcLevel::ALL {
             assert_eq!(level.name().parse(), Ok(*level));
         }
+    }
+
+    #[test]
+    fn hevc_names_round_trip() {
+        for profile in HevcProfile::ALL {
+            assert_eq!(profile.name().parse(), Ok(*profile));
+        }
+        for level in HevcLevel::ALL {
+            assert_eq!(level.name().parse(), Ok(*level));
+        }
+        assert!(HevcLevel::L4.has_high_tier());
+        assert!(!HevcLevel::L3_1.has_high_tier());
     }
 
     #[test]

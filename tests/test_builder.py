@@ -158,6 +158,12 @@ def test_invalid_codec_parameter_raises() -> None:
         MkvBuilder.from_toml('[[video]]\ncodec = "avc"\nlevel = "4.0"')
 
 
+def test_hevc_high_tier_needs_level_4() -> None:
+    builder = MkvBuilder()
+    with pytest.raises(MkvstubError, match="HEVC level 3 has no high tier"):
+        builder.video(codec=codec.Hevc(tier="high", level="3"))
+
+
 def test_invalid_toml_raises() -> None:
     with pytest.raises(MkvstubError, match="missing field `codec`"):
         MkvBuilder.from_toml("[[audio]]\nname = 'x'")

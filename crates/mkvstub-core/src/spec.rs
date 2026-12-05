@@ -417,10 +417,13 @@ impl<'de> Deserialize<'de> for FrameRate {
 }
 
 /// An HEVC tier.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize,
+)]
 #[serde(rename_all = "lowercase")]
 pub enum HevcTier {
-    /// Main tier.
+    /// Main tier, the default.
+    #[default]
     Main,
     /// High tier, for higher bitrates at the same level.
     High,

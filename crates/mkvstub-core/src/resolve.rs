@@ -12,8 +12,11 @@ use crate::{
     codec::{Codec, TrackKind},
     codecs, defaults,
     lang::{Language, LanguageError},
-    params::{CodecParams, UnknownParam},
-    spec::{self, ChannelLayout, ColourSpace, ColourTransfer, FrameRate, Spec},
+    params::{CodecParams, HevcLevel, UnknownParam},
+    spec::{
+        self, ChannelLayout, ColourSpace, ColourTransfer, FrameRate, HevcTier,
+        Spec,
+    },
     tags::{self, Tag, TagError},
 };
 
@@ -221,6 +224,16 @@ pub enum ResolveError {
         track: TrackRef,
         /// Which parameter is invalid.
         source: UnknownParam,
+    },
+    /// HEVC high tier at a level that has none.
+    #[error(
+        "{track}: HEVC level {level} has no high tier (it starts at level 4)"
+    )]
+    HighTier {
+        /// The track.
+        track: TrackRef,
+        /// The level given.
+        level: HevcLevel,
     },
     /// A profile or level for a codec that has none.
     #[error("{track}: {codec} has no profile or level")]
@@ -492,6 +505,18 @@ fn resolve_video(
             profile: parse_param(track, video.profile.as_deref())?,
             level: parse_param(track, video.level.as_deref())?,
         },
+        Codec::Hevc => {
+            let level: HevcLevel = parse_param(track, video.level.as_deref())?;
+            let tier = video.tier.unwrap_or_default();
+            if tier == HevcTier::High && !level.has_high_tier() {
+                return Err(ResolveError::HighTier { track, level });
+            }
+            CodecParams::Hevc {
+                profile: parse_param(track, video.profile.as_deref())?,
+                tier,
+                level,
+            }
+        },
         Codec::Mpeg4 if video.profile.is_some() || video.level.is_some() => {
             return Err(ResolveError::NoParams {
                 track,
@@ -581,7 +606,7 @@ fn resolve_audio(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::params::{AvcLevel, AvcProfile};
+    use crate::params::{AvcLevel, AvcProfile, HevcProfile};
 
     fn resolved(toml: &str) -> File {
         resolve(&Spec::from_toml(toml).unwrap()).unwrap()
@@ -889,6 +914,43 @@ mod tests {
         assert_eq!(
             err.to_string(),
             "video track 1: mpeg4 has no profile or level"
+        );
+    }
+
+    #[test]
+    fn hevc_params_default_and_parse() {
+        assert_eq!(
+            resolved("[[video]]\ncodec = \"hevc\"").tracks[0].codec_params,
+            CodecParams::Hevc {
+                profile: HevcProfile::Main,
+                tier: HevcTier::Main,
+                level: HevcLevel::L4,
+            }
+        );
+        assert_eq!(
+            resolved(
+                "[[video]]\ncodec = \"hevc\"\nprofile = \"main10\"\ntier = \
+                 \"high\"\nlevel = \"5.1\""
+            )
+            .tracks[0]
+                .codec_params,
+            CodecParams::Hevc {
+                profile: HevcProfile::Main10,
+                tier: HevcTier::High,
+                level: HevcLevel::L5_1,
+            }
+        );
+    }
+
+    #[test]
+    fn hevc_high_tier_needs_level_4() {
+        let err = error(
+            "[[video]]\ncodec = \"hevc\"\ntier = \"high\"\nlevel = \"3.1\"",
+        );
+        assert_eq!(
+            err.to_string(),
+            "video track 1: HEVC level 3.1 has no high tier (it starts at \
+             level 4)"
         );
     }
 
