@@ -222,6 +222,14 @@ pub enum ResolveError {
         /// Which parameter is invalid.
         source: UnknownParam,
     },
+    /// A profile or level for a codec that has none.
+    #[error("{track}: {codec} has no profile or level")]
+    NoParams {
+        /// The track.
+        track: TrackRef,
+        /// The track's codec.
+        codec: Codec,
+    },
     /// A tier on a codec other than HEVC.
     #[error("{track}: only HEVC has a tier")]
     Tier {
@@ -484,6 +492,13 @@ fn resolve_video(
             profile: parse_param(track, video.profile.as_deref())?,
             level: parse_param(track, video.level.as_deref())?,
         },
+        Codec::Mpeg4 if video.profile.is_some() || video.level.is_some() => {
+            return Err(ResolveError::NoParams {
+                track,
+                codec: video.codec,
+            });
+        },
+        Codec::Mpeg4 => CodecParams::None,
         _ => CodecParams::Untyped {
             profile: video.profile.clone(),
             tier: video.tier,
@@ -861,6 +876,19 @@ mod tests {
             err.to_string(),
             "video track 2: frame rate 25 differs from video track 1's \
              24000/1001; every video track must have the same frame rate"
+        );
+    }
+
+    #[test]
+    fn mpeg4_has_no_profile_or_level() {
+        assert_eq!(
+            resolved("[[video]]\ncodec = \"mpeg4\"").tracks[0].codec_params,
+            CodecParams::None
+        );
+        let err = error("[[video]]\ncodec = \"mpeg4\"\nlevel = \"5\"");
+        assert_eq!(
+            err.to_string(),
+            "video track 1: mpeg4 has no profile or level"
         );
     }
 

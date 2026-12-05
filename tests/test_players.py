@@ -232,6 +232,40 @@ CASES = [
         ],
     ),
     Case(
+        id="mpeg4",
+        build=lambda: MkvBuilder().video(codec=codec.MPEG4),
+        tracks=[
+            Track(
+                "video",
+                "V_MPEG4/ISO/ASP",
+                "mpeg4",
+                default=True,
+                ffprobe_fields={
+                    "profile": "Simple Profile",
+                    "width": 1920,
+                    "height": 1080,
+                    "pix_fmt": "yuv420p",
+                    "r_frame_rate": "24000/1001",
+                },
+            )
+        ],
+    ),
+    Case(
+        id="mpeg4-small-25fps",
+        build=lambda: MkvBuilder().video(
+            codec=codec.MPEG4, width=330, height=250, frame_rate=25
+        ),
+        tracks=[
+            Track(
+                "video",
+                "V_MPEG4/ISO/ASP",
+                "mpeg4",
+                default=True,
+                ffprobe_fields={"width": 330, "height": 250, "r_frame_rate": "25/1"},
+            )
+        ],
+    ),
+    Case(
         id="avc-with-subtitles",
         build=lambda: MkvBuilder().video(codec=codec.AVC).subtitle(codec=codec.SRT),
         tracks=[
