@@ -309,6 +309,27 @@ pub struct FrameRate {
 pub struct InvalidFrameRate(pub String);
 
 impl FrameRate {
+    /// The frame rates video commonly uses.
+    const COMMON: [Self; 9] = [
+        Self::NTSC_FILM,
+        Self::whole(24),
+        Self::whole(25),
+        Self {
+            numerator: 30_000,
+            denominator: 1_001,
+        },
+        Self::whole(30),
+        Self::whole(48),
+        Self::whole(50),
+        Self {
+            numerator: 60_000,
+            denominator: 1_001,
+        },
+        Self::whole(60),
+    ];
+    /// How far a frame duration may be from a common rate's to be read as
+    /// that rate, when it's no rate's exactly.
+    pub const NEAR_MISS_NS: u64 = 100;
     /// NTSC film rate, 24000/1001 (23.976 fps). The default.
     pub const NTSC_FILM: Self = Self {
         numerator: 24_000,
@@ -349,7 +370,9 @@ impl FrameRate {
     /// to exactly `ns`, as mkvstub writes it. Failing that, the one whose
     /// duration truncates to `ns`, as many muxers write it: 24 fps is often
     /// 41666666 ns. Rounding comes first, as some rate's truncated duration
-    /// can equal another's rounded one.
+    /// can equal another's rounded one. Failing both, the nearest common
+    /// rate within [`NEAR_MISS_NS`](Self::NEAR_MISS_NS), as older muxers
+    /// wrote durations to only 100 ns or 1 µs: 24000/1001 as 41708300.
     pub fn from_frame_duration_ns(ns: u64) -> Option<Self> {
         if ns == 0 {
             return None;
@@ -363,14 +386,31 @@ impl FrameRate {
             rate(denominator, numerator)
                 .filter(|rate| rate.frame_duration_ns() == ns)
         });
-        rounded.or_else(|| {
+        let truncated = || {
             (1..=1001).find_map(|denominator| {
                 let numerator = scaled(denominator) / ns;
                 rate(denominator, numerator).filter(|rate| {
                     scaled(rate.denominator) / u64::from(rate.numerator) == ns
                 })
             })
-        })
+        };
+        let near_miss = || {
+            Self::COMMON
+                .into_iter()
+                .map(|rate| (rate.frame_duration_ns().abs_diff(ns), rate))
+                .filter(|&(off, _)| off <= Self::NEAR_MISS_NS)
+                .min_by_key(|&(off, _)| off)
+                .map(|(_, rate)| rate)
+        };
+        rounded.or_else(truncated).or_else(near_miss)
+    }
+
+    /// A whole number of frames per second.
+    const fn whole(fps: u32) -> Self {
+        Self {
+            numerator: fps,
+            denominator: 1,
+        }
     }
 }
 
@@ -1009,9 +1049,23 @@ mod tests {
             FrameRate::from_frame_duration_ns(41_708_398),
             FrameRate::new(13_978, 583)
         );
-        // No rate with a denominator up to 1001 lasts this long, rounded or
-        // truncated.
-        assert_eq!(FrameRate::from_frame_duration_ns(41_708_002), None);
+        // Older muxers wrote durations to 100 ns or 1 µs: those within 100 ns
+        // of a common rate are read as it.
+        for (ns, numerator, denominator) in [
+            (41_708_332, 24_000, 1_001),
+            (41_708_300, 24_000, 1_001),
+            (41_666_663, 24, 1),
+            (33_333_300, 30, 1),
+        ] {
+            assert_eq!(
+                FrameRate::from_frame_duration_ns(ns),
+                FrameRate::new(numerator, denominator),
+                "{ns}"
+            );
+        }
+        // 500/21 isn't common, and no rate with a denominator up to 1001
+        // lasts this long, rounded or truncated.
+        assert_eq!(FrameRate::from_frame_duration_ns(41_999_999), None);
         assert_eq!(FrameRate::from_frame_duration_ns(0), None);
     }
 
