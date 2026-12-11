@@ -200,6 +200,7 @@ valid is reported with the line at fault.
 | `colour_transfer` | unspecified | `bt709`, `bt601`, `bt470bg`, `linear`, `srgb`, `bt2020-10`, `bt2020-12`, `pq`, `hlg` |
 | `dv_profile` | none | Dolby Vision: `5`, `7`, `8.1`, `8.2`, `8.4` (HEVC); `9` (AVC); `10.0`, `10.1`, `10.2`, `10.4` (AV1). A plain `8` or `10` means `8.1` or `10.1`. In Python, always a string. |
 | `hdr10_plus` | `false` | HDR10+ dynamic metadata (SMPTE ST 2094-40) in every frame. HEVC and AV1 only. |
+| `fourcc` | none | Store the track as Video for Windows does (`V_MS/VFW/FOURCC`), with this FourCC: `XVID`, `DIVX`, `DX50`, `FMP4` or `MP4V`. MPEG-4 Part 2 only. |
 | `frame_rate` | 24000/1001 | An integer (`25`) or a ratio (`"24000/1001"`); in Python, an `int` or a `Fraction`, with `FPS_23_976`, `FPS_29_97` and `FPS_59_94` provided. Every video track in a file shares one frame rate. |
 
 A file lasts two video frames.

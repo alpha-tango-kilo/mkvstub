@@ -772,6 +772,8 @@ struct Entry {
     block_addition_mappings: Vec<Vec<MatroskaSpec>>,
     /// The bytes header stripping removed from the start of each frame.
     stripped_header: Vec<u8>,
+    /// The FourCC of an MPEG-4 track stored as Video for Windows does.
+    fourcc: Option<String>,
 }
 
 impl Reader {
@@ -807,6 +809,7 @@ impl Reader {
             audio: Vec::new(),
             block_addition_mappings: Vec::new(),
             stripped_header: Vec::new(),
+            fourcc: None,
         };
         for child in children {
             match child {
@@ -850,7 +853,29 @@ impl Reader {
             self.warn(Warning::NoCodecId { track });
             return;
         };
-        let Some(codec) = Codec::from_codec_id(&codec_id) else {
+        let codec = if codec_id == crate::codec::VFW_CODEC_ID {
+            // Video for Windows names the codec by its FourCC.
+            let fourcc = vfw_fourcc(entry.codec_private.as_deref());
+            match fourcc {
+                Some(fourcc)
+                    if crate::codec::MPEG4_FOURCCS
+                        .contains(&fourcc.as_str()) =>
+                {
+                    entry.fourcc = Some(fourcc);
+                    Codec::Mpeg4
+                },
+                _ => {
+                    let fourcc = fourcc.as_deref().unwrap_or("no FourCC");
+                    self.warn(Warning::UnknownCodec {
+                        track,
+                        codec_id: format!("{codec_id} ({fourcc})"),
+                    });
+                    return;
+                },
+            }
+        } else if let Some(codec) = Codec::from_codec_id(&codec_id) {
+            codec
+        } else {
             self.warn(Warning::UnknownCodec { track, codec_id });
             return;
         };
@@ -1010,6 +1035,7 @@ impl Reader {
             colour_transfer,
             dv_profile,
             hdr10_plus: params.hdr10_plus,
+            fourcc: entry.fourcc.clone(),
             frame_rate: Some(frame_rate),
         }
     }
@@ -1385,6 +1411,16 @@ fn stripped_header(encodings: Master<MatroskaSpec>) -> Vec<u8> {
 }
 
 /// A track language's spec name, or the language and why it isn't valid.
+/// A Video for Windows `CodecPrivate`'s FourCC: its `BITMAPINFOHEADER`'s
+/// `biCompression`, if it's printable.
+fn vfw_fourcc(codec_private: Option<&[u8]>) -> Option<String> {
+    let fourcc = codec_private?.get(16..20)?;
+    fourcc
+        .iter()
+        .all(u8::is_ascii_graphic)
+        .then(|| String::from_utf8_lossy(fourcc).into_owned())
+}
+
 fn language_name(language: &str) -> Result<String, (String, LanguageError)> {
     language
         .parse::<Language>()
@@ -1800,6 +1836,40 @@ mod tests {
             reading.spec.tags.get("TITLE"),
             Some(&TagValue::Text("last".to_owned()))
         );
+    }
+
+    #[test]
+    fn vfw_mpeg4_reads_back() {
+        let spec =
+            round_trip("[[video]]\ncodec = \"mpeg4\"\nfourcc = \"XVID\"\n");
+        assert_eq!(spec.video[0].codec, Codec::Mpeg4);
+        assert_eq!(spec.video[0].fourcc.as_deref(), Some("XVID"));
+        // Stored natively, there's no FourCC to write.
+        let spec = round_trip("[[video]]\ncodec = \"mpeg4\"\n");
+        assert_eq!(spec.video[0].fourcc, None);
+        assert!(!spec.to_toml().unwrap().contains("fourcc"));
+    }
+
+    #[test]
+    fn other_vfw_codecs_are_left_out() {
+        // DivX 3 is MS MPEG-4 v3, not MPEG-4 Part 2.
+        let bytes = patched(
+            "[[video]]\ncodec = \"mpeg4\"\nfourcc = \
+             \"XVID\"\n[[video]]\ncodec = \"avc\"\n",
+            b"XVID",
+            b"DIV3",
+        );
+        let reading = read_bytes(&bytes);
+        assert!(
+            matches!(
+                &reading.warnings[..],
+                [Warning::UnknownCodec { track: 1, codec_id }]
+                    if codec_id == "V_MS/VFW/FOURCC (DIV3)"
+            ),
+            "{:?}",
+            reading.warnings
+        );
+        assert_eq!(reading.spec.video.len(), 1);
     }
 
     #[test]

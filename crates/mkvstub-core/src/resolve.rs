@@ -85,6 +85,8 @@ pub struct Video {
     pub dv_profile: Option<DvProfile>,
     /// Whether every frame carries HDR10+ dynamic metadata.
     pub hdr10_plus: bool,
+    /// The FourCC to store the track as Video for Windows does, if any.
+    pub fourcc: Option<[u8; 4]>,
     /// The frame rate.
     pub frame_rate: FrameRate,
 }
@@ -107,6 +109,7 @@ impl Default for Video {
             colour_transfer: None,
             dv_profile: None,
             hdr10_plus: false,
+            fourcc: None,
             frame_rate: FrameRate::default(),
         }
     }
@@ -257,6 +260,25 @@ pub enum ResolveError {
         track: TrackRef,
         /// The track's codec.
         codec: Codec,
+    },
+    /// A FourCC on a codec other than MPEG-4 Part 2.
+    #[error("{track}: only MPEG-4 Part 2 is stored with a FourCC, not {codec}")]
+    FourccCodec {
+        /// The track.
+        track: TrackRef,
+        /// The codec given.
+        codec: Codec,
+    },
+    /// A FourCC that isn't an MPEG-4 Part 2 encoder's.
+    #[error(
+        "{track}: FourCC {fourcc:?} isn't MPEG-4 Part 2's (expected one of: {})",
+        crate::codec::MPEG4_FOURCCS.join(", ")
+    )]
+    Fourcc {
+        /// The track.
+        track: TrackRef,
+        /// The FourCC given.
+        fourcc: String,
     },
     /// HDR10+ metadata on a codec other than HEVC or AV1.
     #[error(
@@ -554,6 +576,25 @@ fn resolve_video(
     if video.tier.is_some() && video.codec != Codec::Hevc {
         return Err(ResolveError::Tier { track });
     }
+    let fourcc = match &video.fourcc {
+        None => None,
+        Some(_) if video.codec != Codec::Mpeg4 => {
+            return Err(ResolveError::FourccCodec {
+                track,
+                codec: video.codec,
+            });
+        },
+        Some(fourcc) => Some(
+            crate::codec::MPEG4_FOURCCS
+                .contains(&fourcc.as_str())
+                .then(|| <[u8; 4]>::try_from(fourcc.as_bytes()).ok())
+                .flatten()
+                .ok_or_else(|| ResolveError::Fourcc {
+                    track,
+                    fourcc: fourcc.clone(),
+                })?,
+        ),
+    };
     let hdr10_plus = video.hdr10_plus;
     if hdr10_plus && !matches!(video.codec, Codec::Hevc | Codec::Av1) {
         return Err(ResolveError::Hdr10Plus {
@@ -638,6 +679,7 @@ fn resolve_video(
         colour_transfer: video.colour_transfer,
         dv_profile: video.dv_profile,
         hdr10_plus,
+        fourcc,
         frame_rate: frame_rate(video),
     };
     Ok((settings, codec_params))
@@ -1082,6 +1124,36 @@ mod tests {
         assert!(matches!(
             resolve(&spec("avc")),
             Err(ResolveError::Hdr10Plus {
+                codec: Codec::Avc,
+                ..
+            })
+        ));
+    }
+    #[test]
+    fn fourccs_are_mpeg4_part_2s() {
+        let spec = |codec: &str, fourcc: &str| {
+            Spec::from_toml(&format!(
+                "[[video]]\ncodec = \"{codec}\"\nfourcc = \"{fourcc}\"\n"
+            ))
+            .unwrap()
+        };
+        for fourcc in crate::codec::MPEG4_FOURCCS {
+            let file = resolve(&spec("mpeg4", fourcc)).unwrap();
+            let Params::Video(video) = &file.tracks[0].params else {
+                unreachable!()
+            };
+            assert_eq!(
+                video.fourcc.as_ref().map(|f| &f[..]),
+                Some(fourcc.as_bytes())
+            );
+        }
+        assert!(matches!(
+            resolve(&spec("mpeg4", "DIV3")),
+            Err(ResolveError::Fourcc { fourcc, .. }) if fourcc == "DIV3"
+        ));
+        assert!(matches!(
+            resolve(&spec("avc", "XVID")),
+            Err(ResolveError::FourccCodec {
                 codec: Codec::Avc,
                 ..
             })

@@ -82,7 +82,14 @@ impl CodecImpl for Mpeg4 {
             next_start_code(&mut w)
         })()
         .expect("writing to memory");
-        Some(w.into_writer())
+        let headers = w.into_writer();
+        Some(match video.fourcc {
+            Some(fourcc) => {
+                [bitmap_info_header(video, fourcc, headers.len()), headers]
+                    .concat()
+            },
+            None => headers,
+        })
     }
 
     /// The intra and predicted VOPs, each lasting half the duration: one
@@ -102,6 +109,30 @@ impl CodecImpl for Mpeg4 {
             },
         ]
     }
+}
+
+/// Video for Windows' `BITMAPINFOHEADER`, little-endian, as ffmpeg writes
+/// it: its size covers the MPEG-4 headers that follow it, and the image is
+/// sized as 24-bit RGB.
+fn bitmap_info_header(
+    video: &Video,
+    fourcc: [u8; 4],
+    headers: usize,
+) -> Vec<u8> {
+    const SIZE: u32 = 40;
+    let headers = u32::try_from(headers).expect("headers under 4 GiB");
+    let image_size = video.width * video.height * 3;
+    [
+        &(SIZE + headers).to_le_bytes()[..], // biSize
+        &video.width.to_le_bytes(),          // biWidth
+        &video.height.to_le_bytes(),         // biHeight
+        &1u16.to_le_bytes(),                 // biPlanes
+        &24u16.to_le_bytes(),                // biBitCount
+        &fourcc,                             // biCompression
+        &image_size.to_le_bytes(),           // biSizeImage
+        &[0; 16],                            // pels per metre, colours
+    ]
+    .concat()
 }
 
 fn video(track: &Track) -> &Video {

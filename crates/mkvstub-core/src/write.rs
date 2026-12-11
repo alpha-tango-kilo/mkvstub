@@ -252,7 +252,13 @@ fn track_entry(
     if let Some(bcp47) = track.lang.bcp47() {
         entry.push(MatroskaSpec::LanguageIETF(bcp47.into()));
     }
-    entry.push(MatroskaSpec::CodecID(track.codec.codec_id().into()));
+    let codec_id = match &track.params {
+        Params::Video(Video {
+            fourcc: Some(_), ..
+        }) => crate::codec::VFW_CODEC_ID,
+        _ => track.codec.codec_id(),
+    };
+    entry.push(MatroskaSpec::CodecID(codec_id.into()));
     if let Some(private) = codec_private {
         entry.push(MatroskaSpec::CodecPrivate(private));
     }

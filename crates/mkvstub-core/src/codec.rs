@@ -39,6 +39,14 @@ impl fmt::Display for TrackKind {
     }
 }
 
+/// The `CodecID` of video stored as Video for Windows does it: a
+/// `BITMAPINFOHEADER` as the `CodecPrivate`, naming the codec by FourCC.
+pub const VFW_CODEC_ID: &str = "V_MS/VFW/FOURCC";
+
+/// The FourCCs of MPEG-4 Part 2 encoders, which mkvstub can store as Video
+/// for Windows does.
+pub const MPEG4_FOURCCS: [&str; 5] = ["XVID", "DIVX", "DX50", "FMP4", "MP4V"];
+
 /// Every codec mkvstub recognises.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Codec {

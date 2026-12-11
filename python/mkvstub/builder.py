@@ -106,6 +106,7 @@ class MkvBuilder:
         colour_transfer: ColourTransfer | None = None,
         dv_profile: DvProfile | None = None,
         hdr10_plus: bool = False,
+        fourcc: str | None = None,
         frame_rate: int | Fraction | None = None,
     ) -> Self:
         """Add a video track.
@@ -130,6 +131,7 @@ class MkvBuilder:
                 colour_transfer=colour_transfer,
                 dv_profile=dv_profile,
                 hdr10_plus=hdr10_plus,
+                fourcc=fourcc,
                 frame_rate=_frame_rate(frame_rate),
             ),
         )

@@ -131,6 +131,10 @@ pub struct Video {
     /// 2094-40). HEVC and AV1 only.
     #[serde(default, skip_serializing_if = "is_false")]
     pub hdr10_plus: bool,
+    /// Store the track as Video for Windows does, with this FourCC, e.g.
+    /// `XVID`. MPEG-4 Part 2 only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fourcc: Option<String>,
     /// The frame rate. Defaults to 24000/1001 (23.976 fps).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frame_rate: Option<FrameRate>,

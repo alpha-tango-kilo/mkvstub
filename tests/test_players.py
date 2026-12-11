@@ -550,6 +550,19 @@ CASES = [
         ],
     ),
     Case(
+        id="mpeg4-vfw",
+        build=lambda: MkvBuilder().video(codec=codec.MPEG4, fourcc="XVID"),
+        tracks=[
+            Track(
+                "video",
+                "V_MS/VFW/FOURCC",
+                "mpeg4",
+                default=True,
+                ffprobe_fields={"codec_tag_string": "XVID"},
+            )
+        ],
+    ),
+    Case(
         id="mpeg4",
         build=lambda: MkvBuilder().video(codec=codec.MPEG4),
         tracks=[
