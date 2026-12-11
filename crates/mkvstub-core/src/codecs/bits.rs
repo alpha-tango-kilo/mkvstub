@@ -51,6 +51,27 @@ impl<W: BitWrite> ExpGolomb for W {
     }
 }
 
+/// The NAL units in a frame as Matroska and MP4 store them, each preceded
+/// by its length in `length_size` big-endian bytes. Stops at a length that
+/// runs past the end.
+pub(crate) fn nal_units(
+    mut frame: &[u8],
+    length_size: usize,
+) -> impl Iterator<Item = &[u8]> {
+    std::iter::from_fn(move || {
+        if !(1..=4).contains(&length_size) || frame.len() < length_size {
+            return None;
+        }
+        let (length, rest) = frame.split_at(length_size);
+        let length = length
+            .iter()
+            .fold(0, |n: usize, &byte| n << 8 | usize::from(byte));
+        let nal = rest.get(..length)?;
+        frame = &rest[length..];
+        Some(nal)
+    })
+}
+
 /// Escapes an RBSP for a NAL unit: inserts `0x03` wherever two zero bytes
 /// are followed by a byte of 3 or less, so no start code appears inside.
 pub(crate) fn escape(rbsp: &[u8]) -> Vec<u8> {
@@ -70,6 +91,15 @@ pub(crate) fn escape(rbsp: &[u8]) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nal_units_are_split_by_their_lengths() {
+        let frame = [0, 2, 0xAA, 0xBB, 0, 1, 0xCC, 0, 9, 0xDD];
+        let nals: Vec<_> = nal_units(&frame, 2).collect();
+        // The last length runs past the end, so it's left out.
+        assert_eq!(nals, [&[0xAA, 0xBB][..], &[0xCC]]);
+        assert_eq!(nal_units(&frame, 0).count(), 0);
+    }
 
     fn bits(write: impl FnOnce(&mut Writer)) -> String {
         let mut w = writer();

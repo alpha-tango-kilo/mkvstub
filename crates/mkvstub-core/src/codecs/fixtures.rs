@@ -23,6 +23,49 @@ pub(crate) const HVCC_NO_PARAMETER_SETS: &str =
 pub(crate) const AV1C_BT2020_PQ: &str =
     "81000c000a0d00000002afff805f0212201208";
 
+/// An `avcC` with no parameter sets, as when they're only sent in-band.
+pub(crate) const AVCC_NO_PARAMETER_SETS: &str = "0164000affe000";
+
+/// An `av1C` with no configOBUs, as when the sequence header is only sent
+/// in-band.
+pub(crate) const AV1C_NO_CONFIG_OBUS: &str = "81000c00";
+
+/// The SPS in [`AVCC_BT709`].
+pub(crate) fn avc_sps() -> Vec<u8> {
+    let record = from_hex(AVCC_BT709);
+    // 6 bytes of header, then the SPS's 2-byte length.
+    let length = usize::from(u16::from_be_bytes([record[6], record[7]]));
+    record[8..8 + length].to_vec()
+}
+
+/// The SPS in [`HVCC_BT2020_PQ`].
+pub(crate) fn hevc_sps() -> Vec<u8> {
+    use mp4_atom::{Atom, Hvcc};
+    let record = from_hex(HVCC_BT2020_PQ);
+    let hvcc = Hvcc::decode_body(&mut &record[..]).unwrap();
+    hvcc.arrays
+        .into_iter()
+        .find(|array| array.nal_unit_type & 0x3F == 33)
+        .unwrap()
+        .nalus
+        .remove(0)
+}
+
+/// The sequence header OBU in [`AV1C_BT2020_PQ`]'s configOBUs.
+pub(crate) fn av1_sequence_header() -> Vec<u8> {
+    from_hex(AV1C_BT2020_PQ)[4..].to_vec()
+}
+
+/// NAL units as a frame stores them, each after a 4-byte length.
+pub(crate) fn length_prefixed(nals: &[&[u8]]) -> Vec<u8> {
+    nals.iter()
+        .flat_map(|nal| {
+            let length = u32::try_from(nal.len()).unwrap().to_be_bytes();
+            [&length[..], nal].concat()
+        })
+        .collect()
+}
+
 /// The bytes a hex string spells.
 pub(crate) fn from_hex(hex: &str) -> Vec<u8> {
     (0..hex.len())

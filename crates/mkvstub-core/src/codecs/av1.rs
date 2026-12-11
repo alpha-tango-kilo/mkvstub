@@ -121,13 +121,36 @@ const PARTITION_VERT_B: usize = 7;
 const PARTITION_HORZ_4: usize = 8;
 const PARTITION_VERT_4: usize = 9;
 
-/// The sequence header that starts an `av1C`'s configOBUs, if it parses.
-fn read_sequence_header(mut config_obus: &[u8]) -> Option<SequenceHeaderObu> {
-    let header = ObuHeader::parse(&mut config_obus).ok()?;
-    if header.obu_type != ObuType::SequenceHeader {
-        return None;
-    }
-    SequenceHeaderObu::parse(header, &mut config_obus).ok()
+/// The OBUs in `obus`: each header, with its payload. Stops at one that
+/// doesn't parse.
+fn read_obus(mut obus: &[u8]) -> impl Iterator<Item = (ObuHeader, &[u8])> {
+    std::iter::from_fn(move || {
+        if obus.is_empty() {
+            return None;
+        }
+        let header = ObuHeader::parse(&mut obus).ok()?;
+        // Without a size, an OBU runs to the end.
+        let size = match header.size {
+            Some(size) => usize::try_from(size).ok()?,
+            None => obus.len(),
+        };
+        let payload = obus.get(..size)?;
+        obus = &obus[size..];
+        Some((header, payload))
+    })
+}
+
+/// Whether `obus` has a sequence header.
+fn has_sequence_header(obus: &[u8]) -> bool {
+    read_obus(obus)
+        .any(|(header, _)| header.obu_type == ObuType::SequenceHeader)
+}
+
+/// The sequence header in `obus`, if there is one and it parses.
+fn read_sequence_header(obus: &[u8]) -> Option<SequenceHeaderObu> {
+    let (header, mut payload) = read_obus(obus)
+        .find(|(header, _)| header.obu_type == ObuType::SequenceHeader)?;
+    SequenceHeaderObu::parse(header, &mut payload).ok()
 }
 
 impl CodecImpl for Av1 {
@@ -190,24 +213,30 @@ impl CodecImpl for Av1 {
                 level_idc: level_idx,
             });
         }
-        // The configOBUs are optional, but when there are any, the first is
-        // the sequence header.
-        let colour = if av1c.config_obus.is_empty() {
-            CodedColour::missing()
-        } else if let Some(sequence_header) =
-            read_sequence_header(&av1c.config_obus)
-        {
-            let colour = sequence_header.color_config;
-            CodedColour::new(
-                colour.matrix_coefficients,
-                colour.transfer_characteristics,
-            )
-        } else {
-            warnings.push(ParamWarning::Header {
-                codec: Codec::Av1,
-                header: "sequence header",
-            });
-            CodedColour::default()
+        // The sequence header is in the configOBUs, which are optional, or
+        // else in the first frame.
+        let obus = [Some(&av1c.config_obus[..]), stored.first_frame]
+            .into_iter()
+            .flatten()
+            .find(|obus| has_sequence_header(obus));
+        let colour = match obus {
+            None => CodedColour::missing(),
+            Some(obus) => match read_sequence_header(obus) {
+                Some(sequence_header) => {
+                    let colour = sequence_header.color_config;
+                    CodedColour::new(
+                        colour.matrix_coefficients,
+                        colour.transfer_characteristics,
+                    )
+                },
+                None => {
+                    warnings.push(ParamWarning::Header {
+                        codec: Codec::Av1,
+                        header: "sequence header",
+                    });
+                    CodedColour::default()
+                },
+            },
         };
         ReadParams {
             profile: profile.map(Av1Profile::name),
@@ -810,6 +839,32 @@ mod tests {
                 .iter()
                 .any(|warning| matches!(warning, ParamWarning::Header { .. })),
             "{warnings:?}"
+        );
+        assert_eq!(params.colour, CodedColour {
+            matrix_coefficients: Some(9),
+            transfer_characteristics: Some(16),
+            missing: false,
+        });
+    }
+    #[test]
+    fn colour_is_read_from_an_in_band_sequence_header() {
+        let record = crate::codecs::fixtures::from_hex(
+            crate::codecs::fixtures::AV1C_NO_CONFIG_OBUS,
+        );
+        // Led by another unit: an access unit delimiter or temporal
+        // delimiter.
+        let frame = [
+            &[0x12, 0x00][..],
+            &crate::codecs::fixtures::av1_sequence_header(),
+        ]
+        .concat();
+        let mut warnings = Vec::new();
+        let params = Av1.read_params(
+            Stored {
+                codec_private: Some(&record),
+                first_frame: Some(&frame),
+            },
+            &mut warnings,
         );
         assert_eq!(params.colour, CodedColour {
             matrix_coefficients: Some(9),

@@ -129,15 +129,25 @@ impl CodecImpl for Hevc {
                 level_idc,
             });
         }
-        // NAL unit type 33 is the SPS.
+        // NAL unit type 33 is the SPS. One sent only in-band is in the first
+        // frame.
+        let in_band = || {
+            let frame = stored.first_frame?;
+            bits::nal_units(frame, usize::from(hvcc.length_size_minus_one) + 1)
+                .find(|nal| {
+                    nal.first().is_some_and(|header| header >> 1 & 0x3F == 33)
+                })
+        };
         let sps = hvcc
             .arrays
             .iter()
             .find(|array| array.nal_unit_type & 0x3F == 33)
-            .and_then(|array| array.nalus.first());
+            .and_then(|array| array.nalus.first())
+            .map(Vec::as_slice)
+            .or_else(in_band);
         let colour = match sps {
             None => CodedColour::missing(),
-            Some(sps) => match SpsNALUnit::parse(&sps[..]) {
+            Some(sps) => match SpsNALUnit::parse(sps) {
                 Ok(sps) => sps.rbsp.vui_parameters.map_or_else(
                     CodedColour::default,
                     |vui| {

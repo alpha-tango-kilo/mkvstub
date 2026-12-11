@@ -114,9 +114,22 @@ impl CodecImpl for Avc {
                 level_idc,
             });
         }
-        let colour = match avcc.sequence_parameter_sets.first() {
+        // An SPS sent only in-band is in the first frame. NAL unit type 7 is
+        // the SPS.
+        let in_band = || {
+            let frame = stored.first_frame?;
+            bits::nal_units(frame, usize::from(avcc.length_size)).find(|nal| {
+                nal.first().is_some_and(|header| header & 0x1F == 7)
+            })
+        };
+        let sps = avcc
+            .sequence_parameter_sets
+            .first()
+            .map(Vec::as_slice)
+            .or_else(in_band);
+        let colour = match sps {
             None => CodedColour::missing(),
-            Some(sps) => match Sps::parse_with_emulation_prevention(&sps[..]) {
+            Some(sps) => match Sps::parse_with_emulation_prevention(sps) {
                 Ok(sps) => sps.color_config.map_or_else(
                     CodedColour::default,
                     |colour| {
@@ -518,6 +531,31 @@ mod tests {
                 .iter()
                 .any(|warning| matches!(warning, ParamWarning::Header { .. })),
             "{warnings:?}"
+        );
+        assert_eq!(params.colour, CodedColour {
+            matrix_coefficients: Some(1),
+            transfer_characteristics: Some(1),
+            missing: false,
+        });
+    }
+    #[test]
+    fn colour_is_read_from_an_in_band_sps() {
+        let record = crate::codecs::fixtures::from_hex(
+            crate::codecs::fixtures::AVCC_NO_PARAMETER_SETS,
+        );
+        // Led by another unit: an access unit delimiter or temporal
+        // delimiter.
+        let frame = crate::codecs::fixtures::length_prefixed(&[
+            &[0x09, 0xF0],
+            &crate::codecs::fixtures::avc_sps(),
+        ]);
+        let mut warnings = Vec::new();
+        let params = Avc.read_params(
+            Stored {
+                codec_private: Some(&record),
+                first_frame: Some(&frame),
+            },
+            &mut warnings,
         );
         assert_eq!(params.colour, CodedColour {
             matrix_coefficients: Some(1),

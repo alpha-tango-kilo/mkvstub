@@ -5,12 +5,13 @@
 //!
 //! Only what a spec can describe is read. The segment's top-level elements
 //! are walked one at a time, and only `Info`, `Tracks`, `Tags` and
-//! `Attachments` are parsed. Clusters are entered only until each audio
-//! track's first frame is found, which gives the channel layout for codecs
-//! that don't store it in `CodecPrivate` (AC-3 and E-AC-3); everything else
-//! is skipped by seeking past it. An element of unknown size (a cluster from
-//! a live stream) can't be skipped that way, so its children are walked and
-//! skipped instead.
+//! `Attachments` are parsed. Clusters are entered only until each audio and
+//! video track's first frame is found: that gives the channel layout for
+//! codecs that don't store it in `CodecPrivate` (AC-3 and E-AC-3), and the
+//! colour for video whose parameter sets are only sent in-band. Everything
+//! else is skipped by seeking past it. An element of unknown size (a cluster
+//! from a live stream) can't be skipped that way, so its children are walked
+//! and skipped instead.
 //!
 //! Once the clusters are no longer needed, a file with a `SeekHead` isn't
 //! walked any further: the elements its `SeekHead`s list after that point
@@ -377,8 +378,8 @@ pub fn read(
         id(&MatroskaSpec::SimpleBlock(Vec::new())),
         id(&MatroskaSpec::BlockGroup(Master::Start)),
     ];
-    // Audio tracks whose first frame hasn't been found yet.
-    let mut audio_tracks = Vec::new();
+    // Audio and video tracks whose first frame hasn't been found yet.
+    let mut frame_tracks = Vec::new();
     let mut first_frames = HashMap::new();
     let mut clusters = 0;
     let wanted = [
@@ -399,7 +400,7 @@ pub fn read(
         let Some(header) = header(&mut file)? else {
             break;
         };
-        let needs_frames = !audio_tracks.is_empty();
+        let needs_frames = !frame_tracks.is_empty();
         if header.id == seek_head {
             index_seek_head(
                 parse(&mut file, header)?,
@@ -421,7 +422,7 @@ pub fn read(
         } else if wanted.contains(&header.id) {
             let element = parse(&mut file, header)?;
             if let MatroskaSpec::Tracks(Master::Full(entries)) = &element {
-                audio_tracks.extend(entries.iter().filter_map(audio_track));
+                frame_tracks.extend(entries.iter().filter_map(frame_track));
             }
             elements.push(element);
         } else if header.id == cluster
@@ -433,10 +434,22 @@ pub fn read(
         } else if blocks.contains(&header.id) && needs_frames {
             if let Some((track, frame)) = first_frame(parse(&mut file, header)?)
             {
-                if let Some(i) = audio_tracks.iter().position(|&t| t == track) {
-                    audio_tracks.swap_remove(i);
+                if let Some(i) = frame_tracks.iter().position(|&t| t == track) {
+                    frame_tracks.swap_remove(i);
                     first_frames.insert(track, frame);
                 }
+            }
+            // With every frame found, the rest needn't be walked.
+            if frame_tracks.is_empty() && !index.is_empty() {
+                let position = file.stream_position()?;
+                elements.extend(read_indexed(
+                    &mut file,
+                    index,
+                    segment_start,
+                    position,
+                    &wanted,
+                )?);
+                break;
             }
         } else if let Some(size) = header.size {
             let size = i64::try_from(size).map_err(|_| ReadError::Truncated)?;
@@ -559,19 +572,21 @@ fn read_indexed(
     Ok(elements)
 }
 
-/// A `TrackEntry`'s track number, if it's an audio track.
-fn audio_track(entry: &MatroskaSpec) -> Option<u64> {
+/// A `TrackEntry`'s track number, if it's an audio or video track, whose
+/// first frame is read.
+fn frame_track(entry: &MatroskaSpec) -> Option<u64> {
     let MatroskaSpec::TrackEntry(Master::Full(children)) = entry else {
         return None;
     };
-    let is_audio = children
+    // Matroska's TrackType: 1 video, 2 audio.
+    let wanted = children
         .iter()
-        .any(|child| matches!(child, MatroskaSpec::TrackType(2)));
+        .any(|child| matches!(child, MatroskaSpec::TrackType(1 | 2)));
     let number = children.iter().find_map(|child| match child {
         MatroskaSpec::TrackNumber(number) => Some(*number),
         _ => None,
     });
-    number.filter(|_| is_audio)
+    number.filter(|_| wanted)
 }
 
 /// The track number and first frame of a `SimpleBlock` or `BlockGroup`.
@@ -1825,6 +1840,32 @@ mod tests {
             video(read_bytes(&with_codec_private(&tagged, HVCC_BT2020_PQ)));
         assert_eq!(read.colour_space, Some(ColourSpace::Bt709));
         assert_eq!(read.colour_transfer, Some(ColourTransfer::Bt709));
+    }
+
+    #[test]
+    fn colour_is_read_from_in_band_parameter_sets() {
+        use crate::codecs::fixtures::{
+            HVCC_NO_PARAMETER_SETS, from_hex, hevc_sps, length_prefixed,
+        };
+        let toml = "[[video]]\ncodec = \"hevc\"\nprofile = \"main10\"\n";
+        let codec_private = from_hex(HVCC_NO_PARAMETER_SETS);
+        let sps = length_prefixed(&[&hevc_sps()]);
+        let bytes = rewritten(toml, |tag| match tag {
+            MatroskaSpec::CodecPrivate(_) => {
+                MatroskaSpec::CodecPrivate(codec_private.clone())
+            },
+            // The SPS goes before each frame's NAL units, after the block's
+            // track number, timestamp and flags.
+            MatroskaSpec::SimpleBlock(block) => MatroskaSpec::SimpleBlock(
+                [&block[..4], &sps, &block[4..]].concat(),
+            ),
+            tag => tag,
+        });
+        let reading = read_bytes(&bytes);
+        assert!(reading.warnings.is_empty(), "{:?}", reading.warnings);
+        let video = &reading.spec.video[0];
+        assert_eq!(video.colour_space, Some(ColourSpace::Bt2020nc));
+        assert_eq!(video.colour_transfer, Some(ColourTransfer::Pq));
     }
 
     #[test]
