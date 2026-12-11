@@ -122,8 +122,9 @@ name = "MyFont.ttf"
 content_type = "font/ttf"
 ```
 
-Tracks are numbered video first, then audio, then subtitles, in the order
-given.
+Tracks are numbered in the order their tables appear, which needn't group
+the kinds together: a file can start with a subtitle track. In Python,
+they're numbered in the order they're added.
 
 A JSON Schema for spec files is in
 [`schema/mkvstub.schema.json`](schema/mkvstub.schema.json). Editors that

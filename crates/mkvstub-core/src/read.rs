@@ -889,6 +889,7 @@ impl Reader {
                 });
                 Language::UNDETERMINED.spec_name().to_owned()
             });
+        self.spec.track_order.push(kind);
         let index = match kind {
             TrackKind::Video => {
                 let video = self.video(track, codec, &entry, lang);
@@ -1339,7 +1340,11 @@ impl Reader {
         }
     }
 
-    fn finish(self) -> Reading {
+    fn finish(mut self) -> Reading {
+        // The default order needn't be given.
+        if self.spec.track_order == self.spec.default_track_order() {
+            self.spec.track_order.clear();
+        }
         Reading {
             spec: self.spec,
             warnings: self.warnings,
@@ -1794,6 +1799,19 @@ mod tests {
             reading.spec.tags.get("TITLE"),
             Some(&TagValue::Text("last".to_owned()))
         );
+    }
+
+    #[test]
+    fn track_order_reads_back() {
+        let spec = round_trip(
+            "[[audio]]\ncodec = \"opus\"\n[[video]]\ncodec = \
+             \"avc\"\n[[subtitle]]\ncodec = \"srt\"\n",
+        );
+        assert_eq!(spec.track_order, [
+            TrackKind::Audio,
+            TrackKind::Video,
+            TrackKind::Subtitle
+        ]);
     }
 
     #[test]

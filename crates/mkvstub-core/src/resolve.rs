@@ -27,7 +27,7 @@ pub struct File {
     pub title: Option<String>,
     /// File-level tags.
     pub tags: Vec<Tag>,
-    /// Tracks in track-number order: video, then audio, then subtitles.
+    /// Tracks in track-number order.
     pub tracks: Vec<Track>,
     /// Attached files.
     pub attachments: Vec<Attachment>,
@@ -150,6 +150,19 @@ pub enum ResolveError {
     /// A file without a video track.
     #[error("a file needs at least one video track")]
     NoVideo,
+    /// The track order has a different number of tracks of a kind than
+    /// the spec.
+    #[error(
+        "the track order has {listed} {kind} tracks, but there are {tracks}"
+    )]
+    TrackOrder {
+        /// The kind of track.
+        kind: TrackKind,
+        /// How many the track order has.
+        listed: usize,
+        /// How many there are.
+        tracks: usize,
+    },
     /// A codec in the wrong kind of track, e.g. Opus as video.
     #[error("{track}: {codec} is not a {} codec", track.kind)]
     WrongKind {
@@ -311,69 +324,28 @@ pub fn check(spec: &Spec) -> Result<(), ResolveError> {
 fn resolve_parts(spec: &Spec) -> Result<File, ResolveError> {
     let tags = tags::resolve(&spec.tags)
         .map_err(|source| ResolveError::FileTags { source })?;
-    let mut tracks = Vec::new();
-    let mut next_number = 1..;
-    let mut number = || next_number.next().expect("unbounded range");
-
-    for (i, video) in spec.video.iter().enumerate() {
-        let track = TrackRef {
-            kind: TrackKind::Video,
-            index: i + 1,
+    let order = track_order(spec)?;
+    let mut tracks = Vec::with_capacity(order.len());
+    let mut video = spec.video.iter().enumerate();
+    let mut audio = spec.audio.iter().enumerate();
+    let mut subtitle = spec.subtitle.iter().enumerate();
+    for (number, kind) in (1..).zip(order) {
+        // `track_order` checked there are as many of each kind as it says.
+        let track = match kind {
+            TrackKind::Video => {
+                let (i, video) = video.next().expect("counted");
+                resolve_video_track(i, video, number)?
+            },
+            TrackKind::Audio => {
+                let (i, audio) = audio.next().expect("counted");
+                resolve_audio_track(i, audio, number)?
+            },
+            TrackKind::Subtitle => {
+                let (i, subtitle) = subtitle.next().expect("counted");
+                resolve_subtitle_track(i, subtitle, number)?
+            },
         };
-        let common = Common {
-            codec: video.codec,
-            name: &video.name,
-            lang: video.lang.as_deref().unwrap_or(defaults::LANGUAGE),
-            // Only the first video track is default unless the spec says
-            // otherwise.
-            default: video.default.unwrap_or(i == 0),
-            forced: video.forced.unwrap_or_default(),
-            tags: &video.tags,
-        };
-        let (settings, codec_params) = resolve_video(track, video)?;
-        let params = Params::Video(settings);
-        tracks.push(common.resolve(track, number(), params, codec_params)?);
-    }
-    for (i, audio) in spec.audio.iter().enumerate() {
-        let track = TrackRef {
-            kind: TrackKind::Audio,
-            index: i + 1,
-        };
-        let common = Common {
-            codec: audio.codec,
-            name: &audio.name,
-            lang: audio.lang.as_deref().unwrap_or(defaults::LANGUAGE),
-            default: audio.default.unwrap_or_default(),
-            forced: audio.forced.unwrap_or_default(),
-            tags: &audio.tags,
-        };
-        let params = Params::Audio(resolve_audio(track, audio)?);
-        tracks.push(common.resolve(
-            track,
-            number(),
-            params,
-            CodecParams::None,
-        )?);
-    }
-    for (i, subtitle) in spec.subtitle.iter().enumerate() {
-        let track = TrackRef {
-            kind: TrackKind::Subtitle,
-            index: i + 1,
-        };
-        let common = Common {
-            codec: subtitle.codec,
-            name: &subtitle.name,
-            lang: subtitle.lang.as_deref().unwrap_or(defaults::LANGUAGE),
-            default: subtitle.default.unwrap_or_default(),
-            forced: subtitle.forced.unwrap_or_default(),
-            tags: &subtitle.tags,
-        };
-        tracks.push(common.resolve(
-            track,
-            number(),
-            Params::Subtitle,
-            CodecParams::None,
-        )?);
+        tracks.push(track);
     }
 
     let attachments = spec
@@ -414,6 +386,96 @@ fn resolve_parts(spec: &Spec) -> Result<File, ResolveError> {
         attachments,
         frame_rate,
     })
+}
+
+/// The kind of each track in track-number order, checked against the
+/// tracks the spec has.
+fn track_order(spec: &Spec) -> Result<Vec<TrackKind>, ResolveError> {
+    if spec.track_order.is_empty() {
+        return Ok(spec.default_track_order());
+    }
+    for (kind, tracks) in [
+        (TrackKind::Video, spec.video.len()),
+        (TrackKind::Audio, spec.audio.len()),
+        (TrackKind::Subtitle, spec.subtitle.len()),
+    ] {
+        let listed = spec.track_order.iter().filter(|&&k| k == kind).count();
+        if listed != tracks {
+            return Err(ResolveError::TrackOrder {
+                kind,
+                listed,
+                tracks,
+            });
+        }
+    }
+    Ok(spec.track_order.clone())
+}
+
+/// The `i`th video track, from 0, numbered `number`.
+fn resolve_video_track(
+    i: usize,
+    video: &spec::Video,
+    number: u64,
+) -> Result<Track, ResolveError> {
+    let track = TrackRef {
+        kind: TrackKind::Video,
+        index: i + 1,
+    };
+    let common = Common {
+        codec: video.codec,
+        name: &video.name,
+        lang: video.lang.as_deref().unwrap_or(defaults::LANGUAGE),
+        // Only the first video track is default unless the spec says
+        // otherwise.
+        default: video.default.unwrap_or(i == 0),
+        forced: video.forced.unwrap_or_default(),
+        tags: &video.tags,
+    };
+    let (settings, codec_params) = resolve_video(track, video)?;
+    common.resolve(track, number, Params::Video(settings), codec_params)
+}
+
+/// The `i`th audio track, from 0, numbered `number`.
+fn resolve_audio_track(
+    i: usize,
+    audio: &spec::Audio,
+    number: u64,
+) -> Result<Track, ResolveError> {
+    let track = TrackRef {
+        kind: TrackKind::Audio,
+        index: i + 1,
+    };
+    let common = Common {
+        codec: audio.codec,
+        name: &audio.name,
+        lang: audio.lang.as_deref().unwrap_or(defaults::LANGUAGE),
+        default: audio.default.unwrap_or_default(),
+        forced: audio.forced.unwrap_or_default(),
+        tags: &audio.tags,
+    };
+    let params = Params::Audio(resolve_audio(track, audio)?);
+    common.resolve(track, number, params, CodecParams::None)
+}
+
+/// The `i`th subtitle track, from 0, numbered `number`.
+fn resolve_subtitle_track(
+    i: usize,
+    subtitle: &spec::Subtitle,
+    number: u64,
+) -> Result<Track, ResolveError> {
+    let track = TrackRef {
+        kind: TrackKind::Subtitle,
+        index: i + 1,
+    };
+    let common = Common {
+        codec: subtitle.codec,
+        name: &subtitle.name,
+        lang: subtitle.lang.as_deref().unwrap_or(defaults::LANGUAGE),
+        default: subtitle.default.unwrap_or_default(),
+        forced: subtitle.forced.unwrap_or_default(),
+        tags: &subtitle.tags,
+    };
+    common.resolve(track, number, Params::Subtitle, CodecParams::None)
 }
 
 /// A video track's frame rate, or the default.
@@ -960,5 +1022,29 @@ mod tests {
             "video track 1: Dolby Vision profile 5 needs a 10-bit base layer, \
              not hevc main"
         );
+    }
+    #[test]
+    fn tracks_are_numbered_in_track_order() {
+        let mut spec = Spec::from_toml(
+            "[[subtitle]]\ncodec = \"srt\"\n[[video]]\ncodec = \"avc\"\n",
+        )
+        .unwrap();
+        let file = resolve(&spec).unwrap();
+        let numbers: Vec<_> = file
+            .tracks
+            .iter()
+            .map(|track| (track.number, track.codec))
+            .collect();
+        assert_eq!(numbers, [(1, Codec::Srt), (2, Codec::Avc)]);
+        // The order must have as many tracks of each kind as there are.
+        spec.track_order.push(TrackKind::Audio);
+        assert!(matches!(
+            resolve(&spec),
+            Err(ResolveError::TrackOrder {
+                kind: TrackKind::Audio,
+                listed: 1,
+                tracks: 0,
+            })
+        ));
     }
 }

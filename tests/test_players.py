@@ -591,6 +591,15 @@ CASES = [
         tracks=[VIDEO, Track("subtitle", "S_TEXT/UTF8", "subrip")],
     ),
     Case(
+        id="subtitle-first",
+        build=lambda: (
+            MkvBuilder()
+            .subtitle(codec=codec.SRT)
+            .video(codec=codec.AVC, width=16, height=16)
+        ),
+        tracks=[Track("subtitle", "S_TEXT/UTF8", "subrip"), VIDEO],
+    ),
+    Case(
         id="ass",
         build=lambda: video().subtitle(codec=codec.ASS),
         tracks=[VIDEO, Track("subtitle", "S_TEXT/ASS", "ass")],

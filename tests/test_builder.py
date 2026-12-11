@@ -73,6 +73,29 @@ def test_builder_and_toml_build_the_same_bytes() -> None:
     assert MkvBuilder.from_toml(toml).build() == srt_file().build()
 
 
+def test_tracks_are_numbered_in_the_order_given() -> None:
+    builder = (
+        MkvBuilder()
+        .subtitle(codec=codec.SRT)
+        .video(codec=codec.AVC, width=16, height=16)
+    )
+    toml = builder.to_toml()
+    assert toml.index("[[subtitle]]") < toml.index("[[video]]")
+    assert MkvBuilder.from_toml(toml).build() == builder.build()
+    assert builder.build() != srt_file().build()
+    # Adding to a spec in the default order keeps it.
+    builder = (
+        MkvBuilder.from_toml(VIDEO_TOML)
+        .subtitle(codec=codec.SRT)
+        .audio(codec=codec.OPUS)
+    )
+    assert MkvBuilder.from_toml(builder.to_toml()).build() == builder.build()
+    toml = builder.to_toml()
+    assert (
+        toml.index("[[video]]") < toml.index("[[subtitle]]") < toml.index("[[audio]]")
+    )
+
+
 def test_toml_round_trips() -> None:
     builder = srt_file()
     assert MkvBuilder.from_toml(builder.to_toml()).build() == builder.build()

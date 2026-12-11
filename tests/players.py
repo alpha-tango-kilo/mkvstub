@@ -213,10 +213,28 @@ def mkvmerge_identify(path: Path) -> dict[str, Any]:
 
 
 def mkvmerge_remux(path: Path, output: Path, *, statistics: bool = False) -> None:
-    """Remux a file with mkvmerge, with or without its statistics tags."""
+    """Remux a file with mkvmerge, with or without its statistics tags. The
+    tracks keep their order: by default, mkvmerge puts video first."""
     flags = [] if statistics else ["--disable-track-statistics-tags"]
+    identified = subprocess.run(
+        ["mkvmerge", "--identification-format", "json", "--identify", str(path)],
+        capture_output=True,
+        timeout=TIMEOUT,
+        check=True,
+    )
+    tracks = json.loads(identified.stdout)["tracks"]
+    order = ",".join(f"0:{track['id']}" for track in tracks)
     subprocess.run(
-        ["mkvmerge", "--quiet", *flags, "--output", str(output), str(path)],
+        [
+            "mkvmerge",
+            "--quiet",
+            *flags,
+            "--track-order",
+            order,
+            "--output",
+            str(output),
+            str(path),
+        ],
         timeout=TIMEOUT,
         check=True,
     )

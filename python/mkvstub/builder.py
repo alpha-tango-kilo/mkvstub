@@ -59,14 +59,17 @@ type DvProfile = Literal[
 ]
 type Tags = Mapping[str, str | Tag]
 
+#: The kinds of track, in the default track order.
+_TRACK_KINDS = ("video", "audio", "subtitle")
+
 
 class MkvBuilder:
     """Builds a minimal MKV file.
 
-    Every file needs at least one video track. Tracks are numbered video
-    first, then audio, then subtitles, whatever order the methods are called
-    in. Each method validates immediately, so a bad value raises at the call
-    that gave it; a missing video track is reported by `build`.
+    Every file needs at least one video track. Tracks are numbered in the
+    order they're added. Each method validates immediately, so a bad value
+    raises at the call that gave it; a missing video track is reported by
+    `build`.
     """
 
     def __init__(self, *, name: str | None = None, tags: Tags | None = None) -> None:
@@ -200,6 +203,15 @@ class MkvBuilder:
     def _add(self, kind: str, fields: dict[str, object]) -> Self:
         """Append an entry, keeping the builder unchanged if it's invalid."""
         spec = copy.deepcopy(self._spec)
+        if kind in _TRACK_KINDS:
+            # A spec without a track order has the default: video, then
+            # audio, then subtitles.
+            order = spec.get("track_order") or [
+                track_kind
+                for track_kind in _TRACK_KINDS
+                for _ in spec.get(track_kind, [])
+            ]
+            spec["track_order"] = [*order, kind]
         spec.setdefault(kind, []).append(fields)
         # Tracks are added one at a time, so the video track may still be
         # missing; `build` checks for it.

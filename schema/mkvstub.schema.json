@@ -2,7 +2,7 @@
   "$id": "https://raw.githubusercontent.com/alpha-tango-kilo/mkvstub/main/schema/mkvstub.schema.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "mkvstub spec",
-  "description": "A whole MKV file.\n\nTrack numbers (Matroska's `TrackNumber`) are assigned in a fixed order:\nvideo tracks first, then audio, then subtitles, each in the order given.\nThe separate arrays don't record how the kinds were interleaved.",
+  "description": "A whole MKV file.\n\nTrack numbers (Matroska's `TrackNumber`) follow the order the tracks are\ngiven in: in TOML, the order of their tables.",
   "type": "object",
   "properties": {
     "name": {
