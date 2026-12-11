@@ -127,9 +127,22 @@ pub struct Video {
     /// The Dolby Vision profile, e.g. `8.1`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dv_profile: Option<DvProfile>,
+    /// Whether every frame carries HDR10+ dynamic metadata (SMPTE ST
+    /// 2094-40). HEVC only.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub hdr10_plus: bool,
     /// The frame rate. Defaults to 24000/1001 (23.976 fps).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frame_rate: Option<FrameRate>,
+}
+
+/// Whether a flag is off, its default, so it's left out of a spec.
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde's skip_serializing_if passes a reference"
+)]
+const fn is_false(flag: &bool) -> bool {
+    !*flag
 }
 
 /// An audio track.

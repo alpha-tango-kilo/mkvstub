@@ -83,6 +83,8 @@ pub struct Video {
     pub colour_transfer: Option<ColourTransfer>,
     /// The Dolby Vision profile, if any.
     pub dv_profile: Option<DvProfile>,
+    /// Whether every frame carries HDR10+ dynamic metadata.
+    pub hdr10_plus: bool,
     /// The frame rate.
     pub frame_rate: FrameRate,
 }
@@ -104,6 +106,7 @@ impl Default for Video {
             colour_space: ColourSpace::default(),
             colour_transfer: None,
             dv_profile: None,
+            hdr10_plus: false,
             frame_rate: FrameRate::default(),
         }
     }
@@ -253,6 +256,14 @@ pub enum ResolveError {
         /// The track.
         track: TrackRef,
         /// The track's codec.
+        codec: Codec,
+    },
+    /// HDR10+ metadata on a codec other than HEVC.
+    #[error("{track}: HDR10+ metadata is only written for HEVC, not {codec}")]
+    Hdr10Plus {
+        /// The track.
+        track: TrackRef,
+        /// The codec given.
         codec: Codec,
     },
     /// A tier on a codec other than HEVC.
@@ -540,6 +551,13 @@ fn resolve_video(
     if video.tier.is_some() && video.codec != Codec::Hevc {
         return Err(ResolveError::Tier { track });
     }
+    let hdr10_plus = video.hdr10_plus;
+    if hdr10_plus && video.codec != Codec::Hevc {
+        return Err(ResolveError::Hdr10Plus {
+            track,
+            codec: video.codec,
+        });
+    }
     if let Some(profile) = video.dv_profile {
         if profile.codec() != video.codec {
             return Err(ResolveError::DolbyVision {
@@ -616,6 +634,7 @@ fn resolve_video(
         colour_space: video.colour_space.unwrap_or_default(),
         colour_transfer: video.colour_transfer,
         dv_profile: video.dv_profile,
+        hdr10_plus,
         frame_rate: frame_rate(video),
     };
     Ok((settings, codec_params))
@@ -1044,6 +1063,23 @@ mod tests {
                 kind: TrackKind::Audio,
                 listed: 1,
                 tracks: 0,
+            })
+        ));
+    }
+    #[test]
+    fn only_hevc_has_hdr10_plus() {
+        let spec = |codec: &str| {
+            Spec::from_toml(&format!(
+                "[[video]]\ncodec = \"{codec}\"\nhdr10_plus = true\n"
+            ))
+            .unwrap()
+        };
+        assert!(resolve(&spec("hevc")).is_ok());
+        assert!(matches!(
+            resolve(&spec("avc")),
+            Err(ResolveError::Hdr10Plus {
+                codec: Codec::Avc,
+                ..
             })
         ));
     }

@@ -145,6 +145,10 @@
           "description": "The Dolby Vision profile, e.g. `8.1`.",
           "$ref": "#/$defs/DvProfile"
         },
+        "hdr10_plus": {
+          "description": "Whether every frame carries HDR10+ dynamic metadata (SMPTE ST\n2094-40). HEVC only.",
+          "type": "boolean"
+        },
         "frame_rate": {
           "description": "The frame rate. Defaults to 24000/1001 (23.976 fps).",
           "$ref": "#/$defs/FrameRate"

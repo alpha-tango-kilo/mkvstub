@@ -36,6 +36,12 @@ const NAL_IDR_W_RADL: u8 = 19;
 const NAL_VPS: u8 = 32;
 const NAL_SPS: u8 = 33;
 const NAL_PPS: u8 = 34;
+const NAL_PREFIX_SEI: u8 = 39;
+
+/// How an HDR10+ SEI message's payload starts: ITU-T T.35's country code
+/// for the United States, Samsung's provider code and the oriented code for
+/// SMPTE ST 2094-40, then ST 2094-40's application identifier, 4.
+const HDR10_PLUS_T35: [u8; 6] = [0xB5, 0x00, 0x3C, 0x00, 0x01, 0x04];
 
 /// `slice_type` values.
 const SLICE_P: u32 = 1;
@@ -167,9 +173,14 @@ impl CodecImpl for Hevc {
                 },
             },
         };
+        let length_size = usize::from(hvcc.length_size_minus_one) + 1;
+        let hdr10_plus = stored
+            .first_frame
+            .is_some_and(|frame| has_hdr10_plus(frame, length_size));
         ReadParams {
             profile: profile.map(|profile| profile.name()),
             colour,
+            hdr10_plus,
             tier: Some(if hvcc.general_tier_flag {
                 HevcTier::High
             } else {
@@ -187,11 +198,17 @@ impl CodecImpl for Hevc {
     fn frames(&self, track: &Track, duration_ns: u64) -> Vec<Frame> {
         let video = Settings::of(track).video;
         let rpus = dolby_vision::hevc_nal_units(video, 2);
+        let hdr10_plus = video.hdr10_plus.then(hdr10_plus_sei);
         [true, false]
             .into_iter()
             .enumerate()
             .map(|(i, intra)| {
-                let mut data = length_prefixed(&slice(video, intra));
+                // A prefix SEI comes before the frame's slices.
+                let mut data = hdr10_plus
+                    .as_deref()
+                    .map(length_prefixed)
+                    .unwrap_or_default();
+                data.extend(length_prefixed(&slice(video, intra)));
                 if let Some(rpu) = rpus.get(i) {
                     data.extend(length_prefixed(rpu));
                 }
@@ -293,6 +310,74 @@ fn nal_unit(nal_unit_type: u8, rbsp: Writer) -> Vec<u8> {
     let mut nal = vec![nal_unit_type << 1, 1];
     nal.extend(bits::escape(&rbsp.into_writer()));
     nal
+}
+
+/// A prefix SEI with HDR10+ dynamic metadata (SMPTE ST 2094-40), as a
+/// `user_data_registered_itu_t_t35` message. The values describe one
+/// window over the whole picture, for a 400-nit display: plausible for any
+/// HDR video, as the stub's picture isn't real.
+fn hdr10_plus_sei() -> Vec<u8> {
+    let payload = written(|w| {
+        for byte in HDR10_PLUS_T35 {
+            w.write::<8, u8>(byte)?;
+        }
+        w.write::<8, u8>(1)?; // application_version
+        w.write::<2, u8>(1)?; // num_windows
+        w.write::<27, u32>(400)?; // targeted_system_display_maximum_luminance
+        w.write_bit(false)?; // targeted_system_display_actual_peak_luminance_flag
+        // maxscl for R, G and B, then average_maxrgb, in 0.00001 units of
+        // 10,000 nits.
+        for maxscl in [40_000u32, 40_000, 40_000] {
+            w.write::<17, u32>(maxscl)?;
+        }
+        w.write::<17, u32>(5_000)?; // average_maxrgb
+        // num_distribution_maxrgb_percentiles, then each percentage and
+        // percentile, as HDR10+ profile A has.
+        let percentiles: [(u8, u32); 9] = [
+            (1, 0),
+            (5, 100),
+            (10, 200),
+            (25, 1_000),
+            (50, 5_000),
+            (75, 10_000),
+            (90, 20_000),
+            (95, 30_000),
+            (99, 40_000),
+        ];
+        w.write::<4, u8>(9)?;
+        for (percentage, percentile) in percentiles {
+            w.write::<7, u8>(percentage)?;
+            w.write::<17, u32>(percentile)?;
+        }
+        w.write::<10, u16>(0)?; // fraction_bright_pixels
+        w.write_bit(false)?; // mastering_display_actual_peak_luminance_flag
+        w.write_bit(false)?; // tone_mapping_flag
+        w.write_bit(false)?; // color_saturation_mapping_flag
+        w.byte_align()
+    })
+    .into_writer();
+    let sei = written(|w| {
+        // last_payload_type_byte 4 (user_data_registered_itu_t_t35), then
+        // last_payload_size_byte: both under 255, so one byte each.
+        w.write::<8, u8>(4)?;
+        w.write::<8, u8>(u8::try_from(payload.len()).expect("under 255"))?;
+        w.write_bytes(&payload)?;
+        w.write_rbsp_trailing_bits()
+    });
+    nal_unit(NAL_PREFIX_SEI, sei)
+}
+
+/// Whether `frame` has HDR10+ metadata: a prefix SEI with an HDR10+
+/// payload. The payload's start has no `00 00` in it, so it can't be
+/// escaped, and is found as is.
+fn has_hdr10_plus(frame: &[u8], length_size: usize) -> bool {
+    bits::nal_units(frame, length_size).any(|nal| {
+        nal.first()
+            .is_some_and(|header| header >> 1 & 0x3F == NAL_PREFIX_SEI)
+            && nal
+                .windows(HDR10_PLUS_T35.len())
+                .any(|w| w == HDR10_PLUS_T35)
+    })
 }
 
 /// A NAL unit with the length prefix Matroska frames use.

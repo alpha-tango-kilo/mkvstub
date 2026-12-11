@@ -55,6 +55,8 @@ pub(crate) struct ReadParams {
     pub channel_layout: Option<ChannelLayout>,
     /// The colour a video bitstream's own headers signal.
     pub colour: CodedColour,
+    /// Whether the first frame has HDR10+ metadata.
+    pub hdr10_plus: bool,
 }
 
 /// Colour codes (ITU-T H.273) from a video bitstream's own headers: the

@@ -58,6 +58,8 @@ class Track:
     mkvmerge_fields: dict[str, object] = field(default_factory=dict)
     # Whether each decoded frame carries Dolby Vision metadata (an RPU).
     dolby_vision_rpus: bool = False
+    # Whether each decoded frame carries HDR10+ dynamic metadata.
+    hdr10_plus: bool = False
 
 
 @dataclass(frozen=True)
@@ -385,6 +387,28 @@ CASES = [
         "hevc",
         {"profile": "Main 10", "side_data_list": dolby_vision(8, 3, 1)},
         rpus=True,
+    ),
+    Case(
+        id="hdr10-plus",
+        build=lambda: MkvBuilder().video(
+            codec=codec.Hevc(profile="main10"),
+            colour_space="bt2020nc",
+            colour_transfer="pq",
+            hdr10_plus=True,
+        ),
+        tracks=[
+            Track(
+                "video",
+                "V_MPEGH/ISO/HEVC",
+                "hevc",
+                default=True,
+                ffprobe_fields={
+                    "color_space": "bt2020nc",
+                    "color_transfer": "smpte2084",
+                },
+                hdr10_plus=True,
+            )
+        ],
     ),
     dolby_vision_case(
         "dolby-vision-5",
@@ -763,17 +787,22 @@ def test_ffprobe(case: Case, path: Path) -> None:
             assert index in decoded, f"track {index + 1} wasn't decoded"
     subtitles = [t for t in case.tracks if t.kind == "subtitle" and t.ffprobe_codec]
     assert len([f for f in frames if f["media_type"] == "subtitle"]) == len(subtitles)
-    # Dolby Vision tracks carry an RPU in every frame, or none at all.
+    # Dolby Vision tracks carry an RPU in every frame, and HDR10+ tracks
+    # their dynamic metadata, or none at all.
     for index, track in enumerate(case.tracks):
         own = [f for f in frames if f.get("stream_index") == index]
-        metadata = [
-            any(
-                data["side_data_type"] == "Dolby Vision Metadata"
-                for data in frame.get("side_data_list", [])
-            )
-            for frame in own
-        ]
-        assert metadata == [track.dolby_vision_rpus] * len(own)
+        for side_data, expected in [
+            ("Dolby Vision Metadata", track.dolby_vision_rpus),
+            ("HDR Dynamic Metadata SMPTE2094-40 (HDR10+)", track.hdr10_plus),
+        ]:
+            found = [
+                any(
+                    data["side_data_type"] == side_data
+                    for data in frame.get("side_data_list", [])
+                )
+                for frame in own
+            ]
+            assert found == [expected] * len(own), side_data
 
 
 def test_tracks_last_about_as_long_as_the_file(case: Case, path: Path) -> None:

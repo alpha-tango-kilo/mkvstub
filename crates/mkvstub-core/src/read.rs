@@ -1009,6 +1009,7 @@ impl Reader {
             colour_space: Some(colour_space),
             colour_transfer,
             dv_profile,
+            hdr10_plus: params.hdr10_plus,
             frame_rate: Some(frame_rate),
         }
     }
@@ -1799,6 +1800,19 @@ mod tests {
             reading.spec.tags.get("TITLE"),
             Some(&TagValue::Text("last".to_owned()))
         );
+    }
+
+    #[test]
+    fn hdr10_plus_reads_back() {
+        let spec = round_trip(
+            "[[video]]\ncodec = \"hevc\"\nprofile = \"main10\"\nhdr10_plus = \
+             true\n",
+        );
+        assert!(spec.video[0].hdr10_plus);
+        // Without it, it's left out of the spec.
+        let spec = round_trip("[[video]]\ncodec = \"hevc\"\n");
+        assert!(!spec.video[0].hdr10_plus);
+        assert!(!spec.to_toml().unwrap().contains("hdr10_plus"));
     }
 
     #[test]
