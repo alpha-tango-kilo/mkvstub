@@ -78,6 +78,8 @@ pub enum Codec {
     Srt,
     /// Advanced SubStation Alpha subtitles.
     Ass,
+    /// SubStation Alpha subtitles, the predecessor of ASS.
+    Ssa,
     /// DVD VobSub bitmap subtitles.
     VobSub,
     /// WebVTT text subtitles.
@@ -94,7 +96,7 @@ pub struct UnknownCodec {
 
 impl Codec {
     /// Every codec, in a stable order.
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 21] = [
         Self::Av1,
         Self::Avc,
         Self::Hevc,
@@ -113,6 +115,7 @@ impl Codec {
         Self::Pgs,
         Self::Srt,
         Self::Ass,
+        Self::Ssa,
         Self::VobSub,
         Self::WebVtt,
     ];
@@ -138,6 +141,7 @@ impl Codec {
             Self::Pgs => "pgs",
             Self::Srt => "srt",
             Self::Ass => "ass",
+            Self::Ssa => "ssa",
             Self::VobSub => "vobsub",
             Self::WebVtt => "webvtt",
         }
@@ -173,9 +177,12 @@ impl Codec {
             | Self::Opus
             | Self::TrueHd
             | Self::Atmos => TrackKind::Audio,
-            Self::Pgs | Self::Srt | Self::Ass | Self::VobSub | Self::WebVtt => {
-                TrackKind::Subtitle
-            },
+            Self::Pgs
+            | Self::Srt
+            | Self::Ass
+            | Self::Ssa
+            | Self::VobSub
+            | Self::WebVtt => TrackKind::Subtitle,
         }
     }
 
@@ -201,6 +208,7 @@ impl Codec {
             Self::Pgs => "S_HDMV/PGS",
             Self::Srt => "S_TEXT/UTF8",
             Self::Ass => "S_TEXT/ASS",
+            Self::Ssa => "S_TEXT/SSA",
             Self::VobSub => "S_VOBSUB",
             Self::WebVtt => "S_TEXT/WEBVTT",
         }
@@ -228,6 +236,7 @@ impl Codec {
             "S_HDMV/PGS" => Self::Pgs,
             "S_TEXT/UTF8" => Self::Srt,
             "S_TEXT/ASS" => Self::Ass,
+            "S_TEXT/SSA" => Self::Ssa,
             "S_VOBSUB" => Self::VobSub,
             "S_TEXT/WEBVTT" | "D_WEBVTT/SUBTITLES" => Self::WebVtt,
             _ if id == "A_AAC" || id.starts_with("A_AAC/") => Self::Aac,

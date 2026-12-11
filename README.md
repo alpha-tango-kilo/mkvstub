@@ -264,6 +264,7 @@ In Python, that's `{"MY-TAG": Tag("x", lang="pt-BR")}`. Tags go on the file
 | Subtitle | PGS | `pgs` | |
 | | SubRip | `srt` (`subrip`) | |
 | | ASS | `ass` | |
+| | SSA | `ssa` | |
 | | VobSub | `vobsub` | |
 | | WebVTT | `webvtt` (`vtt`) | |
 

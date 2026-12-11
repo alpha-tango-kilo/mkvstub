@@ -231,6 +231,13 @@ class Ass(SubtitleCodec):
 
 
 @dataclass(frozen=True)
+class Ssa(SubtitleCodec):
+    """SubStation Alpha subtitles, the predecessor of ASS."""
+
+    spec_name: ClassVar[str] = "ssa"
+
+
+@dataclass(frozen=True)
 class VobSub(SubtitleCodec):
     """DVD VobSub bitmap subtitles."""
 
@@ -267,5 +274,6 @@ ATMOS = Atmos()
 PGS = Pgs()
 SRT = Srt()
 ASS = Ass()
+SSA = Ssa()
 VOBSUB = VobSub()
 WEBVTT = WebVtt()

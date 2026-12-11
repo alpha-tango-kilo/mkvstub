@@ -1803,6 +1803,14 @@ mod tests {
     }
 
     #[test]
+    fn ssa_reads_back() {
+        let spec = round_trip(
+            "[[video]]\ncodec = \"avc\"\n[[subtitle]]\ncodec = \"ssa\"\n",
+        );
+        assert_eq!(spec.subtitle[0].codec, Codec::Ssa);
+    }
+
+    #[test]
     fn hdr10_plus_reads_back() {
         let spec = round_trip(
             "[[video]]\ncodec = \"hevc\"\nprofile = \"main10\"\nhdr10_plus = \

@@ -192,6 +192,7 @@
             "srt",
             "subrip",
             "ass",
+            "ssa",
             "vobsub",
             "webvtt",
             "vtt"
@@ -199,7 +200,7 @@
         },
         {
           "type": "string",
-          "pattern": "^(?:[aA][vV]1|[aA][vV][cC]|[hH]264|[hH]\\.264|[hH][eE][vV][cC]|[hH]265|[hH]\\.265|[mM][pP][eE][gG]4|[mM][pP][eE][gG]\\-4|[vV][pP]9|[aA][aA][cC]|[aA][cC]3|[dD][dD][pP]|[eE][aA][cC]3|[eE]\\-[aA][cC]3|[eE]\\-[aA][cC]\\-3|[dD][tT][sS]|[dD][tT][sS][xX]|[dD][tT][sS]\\:[xX]|[fF][lL][aA][cC]|[mM][pP]3|[oO][pP][uU][sS]|[tT][rR][uU][eE][hH][dD]|[aA][tT][mM][oO][sS]|[pP][gG][sS]|[sS][rR][tT]|[sS][uU][bB][rR][iI][pP]|[aA][sS][sS]|[vV][oO][bB][sS][uU][bB]|[wW][eE][bB][vV][tT][tT]|[vV][tT][tT])$"
+          "pattern": "^(?:[aA][vV]1|[aA][vV][cC]|[hH]264|[hH]\\.264|[hH][eE][vV][cC]|[hH]265|[hH]\\.265|[mM][pP][eE][gG]4|[mM][pP][eE][gG]\\-4|[vV][pP]9|[aA][aA][cC]|[aA][cC]3|[dD][dD][pP]|[eE][aA][cC]3|[eE]\\-[aA][cC]3|[eE]\\-[aA][cC]\\-3|[dD][tT][sS]|[dD][tT][sS][xX]|[dD][tT][sS]\\:[xX]|[fF][lL][aA][cC]|[mM][pP]3|[oO][pP][uU][sS]|[tT][rR][uU][eE][hH][dD]|[aA][tT][mM][oO][sS]|[pP][gG][sS]|[sS][rR][tT]|[sS][uU][bB][rR][iI][pP]|[aA][sS][sS]|[sS][sS][aA]|[vV][oO][bB][sS][uU][bB]|[wW][eE][bB][vV][tT][tT]|[vV][tT][tT])$"
         }
       ]
     },

@@ -19,6 +19,7 @@ mod mpeg4;
 mod opus;
 mod pgs;
 mod srt;
+mod ssa;
 mod symbol;
 mod vobsub;
 mod webvtt;
@@ -236,6 +237,7 @@ pub(crate) fn implementation(codec: Codec) -> Option<&'static dyn CodecImpl> {
         Codec::Ac3 => Some(&ac3::Ac3),
         Codec::Ddp => Some(&eac3::Eac3),
         Codec::Ass => Some(&ass::Ass),
+        Codec::Ssa => Some(&ssa::Ssa),
         Codec::Avc => Some(&avc::Avc),
         Codec::Av1 => Some(&av1::Av1),
         Codec::Flac => Some(&flac::Flac),
