@@ -238,6 +238,11 @@
           "const": "bt601"
         },
         {
+          "description": "ITU-R BT.470 System B/G, as PAL video uses.",
+          "type": "string",
+          "const": "bt470bg"
+        },
+        {
           "description": "ITU-R BT.2020, non-constant luminance.",
           "type": "string",
           "const": "bt2020nc"
@@ -261,6 +266,11 @@
           "description": "ITU-R BT.601 (SMPTE 170M).",
           "type": "string",
           "const": "bt601"
+        },
+        {
+          "description": "ITU-R BT.470 System B/G (gamma 2.8), as PAL video uses.",
+          "type": "string",
+          "const": "bt470bg"
         },
         {
           "description": "Linear.",

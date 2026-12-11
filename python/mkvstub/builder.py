@@ -15,9 +15,11 @@ from typing import Any, Literal, Self
 from mkvstub import _core
 from mkvstub.codec import AudioCodec, SubtitleCodec, VideoCodec
 
-type ColourSpace = Literal["yuv", "rgb", "bt709", "bt601", "bt2020nc", "bt2020c"]
+type ColourSpace = Literal[
+    "yuv", "rgb", "bt709", "bt601", "bt470bg", "bt2020nc", "bt2020c"
+]
 type ColourTransfer = Literal[
-    "bt709", "bt601", "linear", "srgb", "bt2020-10", "bt2020-12", "pq", "hlg"
+    "bt709", "bt601", "bt470bg", "linear", "srgb", "bt2020-10", "bt2020-12", "pq", "hlg"
 ]
 type ChannelLayout = Literal[
     "1.0", "2.0", "2.1", "3.0", "4.0", "5.0", "5.1", "6.1", "7.1"

@@ -642,6 +642,8 @@ pub enum ColourSpace {
     Bt709,
     /// ITU-R BT.601 (SMPTE 170M).
     Bt601,
+    /// ITU-R BT.470 System B/G, as PAL video uses.
+    Bt470bg,
     /// ITU-R BT.2020, non-constant luminance.
     Bt2020nc,
     /// ITU-R BT.2020, constant luminance.
@@ -657,6 +659,8 @@ pub enum ColourTransfer {
     Bt709,
     /// ITU-R BT.601 (SMPTE 170M).
     Bt601,
+    /// ITU-R BT.470 System B/G (gamma 2.8), as PAL video uses.
+    Bt470bg,
     /// Linear.
     Linear,
     /// sRGB (IEC 61966-2-1).
@@ -675,11 +679,12 @@ pub enum ColourTransfer {
 
 impl ColourSpace {
     /// Every colour space.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Yuv,
         Self::Rgb,
         Self::Bt709,
         Self::Bt601,
+        Self::Bt470bg,
         Self::Bt2020nc,
         Self::Bt2020c,
     ];
@@ -698,6 +703,7 @@ impl ColourSpace {
             Self::Rgb => 0,
             Self::Bt709 => 1,
             Self::Yuv => 2,
+            Self::Bt470bg => 5,
             Self::Bt601 => 6,
             Self::Bt2020nc => 9,
             Self::Bt2020c => 10,
@@ -710,6 +716,7 @@ impl ColourSpace {
         match self {
             Self::Yuv | Self::Rgb => None,
             Self::Bt709 => Some(1),
+            Self::Bt470bg => Some(5),
             Self::Bt601 => Some(6),
             Self::Bt2020nc | Self::Bt2020c => Some(9),
         }
@@ -718,9 +725,10 @@ impl ColourSpace {
 
 impl ColourTransfer {
     /// Every colour transfer.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Bt709,
         Self::Bt601,
+        Self::Bt470bg,
         Self::Linear,
         Self::Srgb,
         Self::Bt2020_10,
@@ -742,6 +750,7 @@ impl ColourTransfer {
     pub const fn transfer_characteristics(self) -> u8 {
         match self {
             Self::Bt709 => 1,
+            Self::Bt470bg => 5,
             Self::Bt601 => 6,
             Self::Linear => 8,
             Self::Srgb => 13,

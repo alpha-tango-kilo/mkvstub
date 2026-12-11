@@ -1541,17 +1541,30 @@ mod tests {
 
     #[test]
     fn colours_without_a_spec_name_are_left_out() {
-        // Matrix coefficients 1 (BT.709) patched to 5 (BT.470BG).
+        // Matrix coefficients 1 (BT.709) patched to 4 (FCC).
         let bytes = patched(
             "[[video]]\ncodec = \"avc\"\ncolour_space = \"bt709\"\n",
             &[0x55, 0xB1, 0x81, 1],
-            &[0x55, 0xB1, 0x81, 5],
+            &[0x55, 0xB1, 0x81, 4],
         );
         let reading = read_bytes(&bytes);
         assert_eq!(reading.spec.video[0].colour_space, Some(ColourSpace::Yuv));
         assert!(matches!(&reading.warnings[..], [
-            Warning::MatrixCoefficients { track: 1, code: 5 }
+            Warning::MatrixCoefficients { track: 1, code: 4 }
         ]));
+    }
+
+    #[test]
+    fn pal_colour_reads_back() {
+        let spec = round_trip(
+            "[[video]]\ncodec = \"avc\"\ncolour_space = \
+             \"bt470bg\"\ncolour_transfer = \"bt470bg\"\n",
+        );
+        assert_eq!(spec.video[0].colour_space, Some(ColourSpace::Bt470bg));
+        assert_eq!(
+            spec.video[0].colour_transfer,
+            Some(ColourTransfer::Bt470bg)
+        );
     }
 
     #[test]

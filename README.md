@@ -195,8 +195,8 @@ valid is reported with the line at fault.
 |---|---|---|
 | `width`, `height` | 1920×1080 | Even for AVC and HEVC. |
 | `profile`, `level`, `tier` | per codec | See [Codecs](#codecs). |
-| `colour_space` | `yuv` (unspecified) | `yuv`, `rgb`, `bt709`, `bt601`, `bt2020nc`, `bt2020c`. All but `yuv` and `rgb` also set the matching primaries. |
-| `colour_transfer` | unspecified | `bt709`, `bt601`, `linear`, `srgb`, `bt2020-10`, `bt2020-12`, `pq`, `hlg` |
+| `colour_space` | `yuv` (unspecified) | `yuv`, `rgb`, `bt709`, `bt601`, `bt470bg`, `bt2020nc`, `bt2020c`. All but `yuv` and `rgb` also set the matching primaries. |
+| `colour_transfer` | unspecified | `bt709`, `bt601`, `bt470bg`, `linear`, `srgb`, `bt2020-10`, `bt2020-12`, `pq`, `hlg` |
 | `dv_profile` | none | Dolby Vision: `5`, `7`, `8.1`, `8.2`, `8.4` (HEVC); `9` (AVC); `10.0`, `10.1`, `10.2`, `10.4` (AV1). A plain `8` or `10` means `8.1` or `10.1`. In Python, always a string. |
 | `frame_rate` | 24000/1001 | An integer (`25`) or a ratio (`"24000/1001"`); in Python, an `int` or a `Fraction`, with `FPS_23_976`, `FPS_29_97` and `FPS_59_94` provided. Every video track in a file shares one frame rate. |
 

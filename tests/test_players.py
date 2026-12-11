@@ -164,6 +164,7 @@ COLOUR_SPACES: dict[ColourSpace, tuple[str, int, int | None, str | None]] = {
     "rgb": ("gbr", 0, None, None),
     "bt709": ("bt709", 1, 1, "bt709"),
     "bt601": ("smpte170m", 6, 6, "smpte170m"),
+    "bt470bg": ("bt470bg", 5, 5, "bt470bg"),
     "bt2020nc": ("bt2020nc", 9, 9, "bt2020"),
     "bt2020c": ("bt2020c", 10, 9, "bt2020"),
 }
@@ -172,6 +173,7 @@ COLOUR_SPACES: dict[ColourSpace, tuple[str, int, int | None, str | None]] = {
 COLOUR_TRANSFERS: dict[ColourTransfer, tuple[str, int]] = {
     "bt709": ("bt709", 1),
     "bt601": ("smpte170m", 6),
+    "bt470bg": ("bt470bg", 5),
     "linear": ("linear", 8),
     "srgb": ("iec61966-2-1", 13),
     "bt2020-10": ("bt2020-10", 14),
@@ -230,6 +232,7 @@ CASES = [
     colour_case(codec.AV1, "V_AV1", "av1", "bt2020nc", "hlg"),
     colour_case(codec.AV1, "V_AV1", "av1", "bt709", "linear"),
     colour_case(codec.MPEG4, "V_MPEG4/ISO/ASP", "mpeg4", "bt601", "bt601"),
+    colour_case(codec.AVC, "V_MPEG4/ISO/AVC", "h264", "bt470bg", "bt470bg"),
     colour_case(codec.MPEG4, "V_MPEG4/ISO/ASP", "mpeg4", "bt2020nc", "bt2020-10"),
     *audio_cases(
         codec.DDP,
