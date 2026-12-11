@@ -1888,6 +1888,14 @@ mod tests {
     }
 
     #[test]
+    fn dvb_subtitles_read_back() {
+        let spec = round_trip(
+            "[[video]]\ncodec = \"avc\"\n[[subtitle]]\ncodec = \"dvbsub\"\n",
+        );
+        assert_eq!(spec.subtitle[0].codec, Codec::DvbSub);
+    }
+
+    #[test]
     fn ssa_reads_back() {
         let spec = round_trip(
             "[[video]]\ncodec = \"avc\"\n[[subtitle]]\ncodec = \"ssa\"\n",

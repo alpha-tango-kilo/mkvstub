@@ -92,6 +92,8 @@ pub enum Codec {
     Ssa,
     /// DVD VobSub bitmap subtitles.
     VobSub,
+    /// DVB bitmap subtitles.
+    DvbSub,
     /// WebVTT text subtitles.
     WebVtt,
 }
@@ -106,7 +108,7 @@ pub struct UnknownCodec {
 
 impl Codec {
     /// Every codec, in a stable order.
-    pub const ALL: [Self; 22] = [
+    pub const ALL: [Self; 23] = [
         Self::Av1,
         Self::Avc,
         Self::Hevc,
@@ -128,6 +130,7 @@ impl Codec {
         Self::Ass,
         Self::Ssa,
         Self::VobSub,
+        Self::DvbSub,
         Self::WebVtt,
     ];
 
@@ -155,6 +158,7 @@ impl Codec {
             Self::Ass => "ass",
             Self::Ssa => "ssa",
             Self::VobSub => "vobsub",
+            Self::DvbSub => "dvbsub",
             Self::WebVtt => "webvtt",
         }
     }
@@ -169,6 +173,7 @@ impl Codec {
             Self::DtsX => &["dts:x"],
             Self::Srt => &["subrip"],
             Self::WebVtt => &["vtt"],
+            Self::DvbSub => &["dvb", "dvb_subtitle"],
             _ => &[],
         }
     }
@@ -195,6 +200,7 @@ impl Codec {
             | Self::Ass
             | Self::Ssa
             | Self::VobSub
+            | Self::DvbSub
             | Self::WebVtt => TrackKind::Subtitle,
         }
     }
@@ -224,6 +230,7 @@ impl Codec {
             Self::Ass => "S_TEXT/ASS",
             Self::Ssa => "S_TEXT/SSA",
             Self::VobSub => "S_VOBSUB",
+            Self::DvbSub => "S_DVBSUB",
             Self::WebVtt => "S_TEXT/WEBVTT",
         }
     }
@@ -253,6 +260,7 @@ impl Codec {
             "S_TEXT/ASS" => Self::Ass,
             "S_TEXT/SSA" => Self::Ssa,
             "S_VOBSUB" => Self::VobSub,
+            "S_DVBSUB" => Self::DvbSub,
             "S_TEXT/WEBVTT" | "D_WEBVTT/SUBTITLES" => Self::WebVtt,
             _ if id == "A_AAC" || id.starts_with("A_AAC/") => Self::Aac,
             _ if id == "A_DTS" || id.starts_with("A_DTS/") => Self::Dts,

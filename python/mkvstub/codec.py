@@ -252,6 +252,13 @@ class VobSub(SubtitleCodec):
 
 
 @dataclass(frozen=True)
+class DvbSub(SubtitleCodec):
+    """DVB bitmap subtitles."""
+
+    spec_name: ClassVar[str] = "dvbsub"
+
+
+@dataclass(frozen=True)
 class WebVtt(SubtitleCodec):
     """WebVTT text subtitles."""
 
@@ -284,4 +291,5 @@ SRT = Srt()
 ASS = Ass()
 SSA = Ssa()
 VOBSUB = VobSub()
+DVBSUB = DvbSub()
 WEBVTT = WebVtt()

@@ -8,6 +8,7 @@ mod av1;
 mod avc;
 mod bits;
 mod cabac;
+mod dvbsub;
 mod eac3;
 #[cfg(test)]
 pub(crate) mod fixtures;
@@ -250,6 +251,7 @@ pub(crate) fn implementation(codec: Codec) -> Option<&'static dyn CodecImpl> {
         Codec::Pgs => Some(&pgs::Pgs),
         Codec::Srt => Some(&srt::Srt),
         Codec::VobSub => Some(&vobsub::VobSub),
+        Codec::DvbSub => Some(&dvbsub::DvbSub),
         Codec::WebVtt => Some(&webvtt::WebVtt),
         _ => None,
     }

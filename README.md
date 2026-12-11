@@ -268,6 +268,7 @@ In Python, that's `{"MY-TAG": Tag("x", lang="pt-BR")}`. Tags go on the file
 | | ASS | `ass` | |
 | | SSA | `ssa` | |
 | | VobSub | `vobsub` | |
+| | DVB | `dvbsub` (`dvb`, `dvb_subtitle`) | |
 | | WebVTT | `webvtt` (`vtt`) | |
 
 Codec names are case-insensitive. Unsupported codecs can be named in a spec,
