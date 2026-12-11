@@ -279,6 +279,7 @@ CASES = [
         },
     ),
     *audio_cases(codec.MP3, "A_MPEG/L3", "mp3", {"1.0": "mono", "2.0": "stereo"}),
+    *audio_cases(codec.MP2, "A_MPEG/L2", "mp2", {"1.0": "mono", "2.0": "stereo"}),
     *audio_cases(
         codec.OPUS,
         "A_OPUS",

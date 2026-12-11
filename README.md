@@ -259,6 +259,7 @@ In Python, that's `{"MY-TAG": Tag("x", lang="pt-BR")}`. Tags go on the file
 | | DTS:X | `dtsx` | not yet supported |
 | | FLAC | `flac` | all but `2.1` |
 | | MP3 | `mp3` | `1.0`, `2.0` |
+| | MP2 | `mp2` | `1.0`, `2.0` |
 | | Opus | `opus` | all but `2.1` |
 | | Dolby TrueHD | `truehd` | not yet supported |
 | | Dolby Atmos | `atmos` | not yet supported |

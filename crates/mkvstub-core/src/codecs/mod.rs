@@ -14,6 +14,7 @@ pub(crate) mod fixtures;
 mod flac;
 mod hdr10_plus;
 mod hevc;
+mod mp2;
 mod mp3;
 mod mpeg4;
 mod opus;
@@ -242,6 +243,7 @@ pub(crate) fn implementation(codec: Codec) -> Option<&'static dyn CodecImpl> {
         Codec::Av1 => Some(&av1::Av1),
         Codec::Flac => Some(&flac::Flac),
         Codec::Hevc => Some(&hevc::Hevc),
+        Codec::Mp2 => Some(&mp2::Mp2),
         Codec::Mp3 => Some(&mp3::Mp3),
         Codec::Mpeg4 => Some(&mpeg4::Mpeg4),
         Codec::Opus => Some(&opus::Opus),

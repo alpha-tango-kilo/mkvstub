@@ -189,6 +189,13 @@ class Mp3(AudioCodec):
 
 
 @dataclass(frozen=True)
+class Mp2(AudioCodec):
+    """MPEG-1 Audio Layer II."""
+
+    spec_name: ClassVar[str] = "mp2"
+
+
+@dataclass(frozen=True)
 class Opus(AudioCodec):
     """Opus."""
 
@@ -268,6 +275,7 @@ DTS = Dts()
 DTSX = DtsX()
 FLAC = Flac()
 MP3 = Mp3()
+MP2 = Mp2()
 OPUS = Opus()
 TRUEHD = TrueHd()
 ATMOS = Atmos()

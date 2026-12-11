@@ -1873,6 +1873,21 @@ mod tests {
     }
 
     #[test]
+    fn mp2_reads_back() {
+        for layout in ["1.0", "2.0"] {
+            let spec = round_trip(&format!(
+                "[[video]]\ncodec = \"avc\"\n[[audio]]\ncodec = \
+                 \"mp2\"\nchannel_layout = \"{layout}\"\n"
+            ));
+            assert_eq!(spec.audio[0].codec, Codec::Mp2);
+            assert_eq!(
+                spec.audio[0].channel_layout.map(ChannelLayout::name),
+                Some(layout)
+            );
+        }
+    }
+
+    #[test]
     fn ssa_reads_back() {
         let spec = round_trip(
             "[[video]]\ncodec = \"avc\"\n[[subtitle]]\ncodec = \"ssa\"\n",

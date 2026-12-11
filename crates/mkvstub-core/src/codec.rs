@@ -74,6 +74,8 @@ pub enum Codec {
     Flac,
     /// MPEG-1/2 Audio Layer III.
     Mp3,
+    /// MPEG-1 Audio Layer II.
+    Mp2,
     /// Opus.
     Opus,
     /// Dolby TrueHD (unsupported).
@@ -104,7 +106,7 @@ pub struct UnknownCodec {
 
 impl Codec {
     /// Every codec, in a stable order.
-    pub const ALL: [Self; 21] = [
+    pub const ALL: [Self; 22] = [
         Self::Av1,
         Self::Avc,
         Self::Hevc,
@@ -117,6 +119,7 @@ impl Codec {
         Self::DtsX,
         Self::Flac,
         Self::Mp3,
+        Self::Mp2,
         Self::Opus,
         Self::TrueHd,
         Self::Atmos,
@@ -143,6 +146,7 @@ impl Codec {
             Self::DtsX => "dtsx",
             Self::Flac => "flac",
             Self::Mp3 => "mp3",
+            Self::Mp2 => "mp2",
             Self::Opus => "opus",
             Self::TrueHd => "truehd",
             Self::Atmos => "atmos",
@@ -182,6 +186,7 @@ impl Codec {
             | Self::DtsX
             | Self::Flac
             | Self::Mp3
+            | Self::Mp2
             | Self::Opus
             | Self::TrueHd
             | Self::Atmos => TrackKind::Audio,
@@ -211,6 +216,7 @@ impl Codec {
             Self::Dts | Self::DtsX => "A_DTS",
             Self::Flac => "A_FLAC",
             Self::Mp3 => "A_MPEG/L3",
+            Self::Mp2 => "A_MPEG/L2",
             Self::Opus => "A_OPUS",
             Self::TrueHd | Self::Atmos => "A_TRUEHD",
             Self::Pgs => "S_HDMV/PGS",
@@ -239,6 +245,7 @@ impl Codec {
             "A_EAC3" => Self::Ddp,
             "A_FLAC" => Self::Flac,
             "A_MPEG/L3" => Self::Mp3,
+            "A_MPEG/L2" => Self::Mp2,
             "A_OPUS" => Self::Opus,
             "A_TRUEHD" => Self::TrueHd,
             "S_HDMV/PGS" => Self::Pgs,
