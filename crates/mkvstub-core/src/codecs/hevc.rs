@@ -12,9 +12,10 @@
 
 use bitstream_io::BitWrite;
 use mp4_atom::{Atom, Encode, HvcCArray, Hvcc};
+use scuffle_h265::SpsNALUnit;
 
 use super::{
-    CodecImpl, Frame, ParamWarning, ReadParams, Stored,
+    CodecImpl, CodedColour, Frame, ParamWarning, ReadParams, Stored,
     bits::{self, ExpGolomb, Writer},
     cabac::{Context, Encoder},
 };
@@ -128,8 +129,37 @@ impl CodecImpl for Hevc {
                 level_idc,
             });
         }
+        // NAL unit type 33 is the SPS.
+        let sps = hvcc
+            .arrays
+            .iter()
+            .find(|array| array.nal_unit_type & 0x3F == 33)
+            .and_then(|array| array.nalus.first());
+        let colour = match sps {
+            None => CodedColour::missing(),
+            Some(sps) => match SpsNALUnit::parse(&sps[..]) {
+                Ok(sps) => sps.rbsp.vui_parameters.map_or_else(
+                    CodedColour::default,
+                    |vui| {
+                        let signal = vui.video_signal_type;
+                        CodedColour::new(
+                            signal.matrix_coeffs,
+                            signal.transfer_characteristics,
+                        )
+                    },
+                ),
+                Err(_) => {
+                    warnings.push(ParamWarning::Header {
+                        codec: Codec::Hevc,
+                        header: "SPS",
+                    });
+                    CodedColour::default()
+                },
+            },
+        };
         ReadParams {
             profile: profile.map(|profile| profile.name()),
+            colour,
             tier: Some(if hvcc.general_tier_flag {
                 HevcTier::High
             } else {
@@ -776,5 +806,30 @@ mod tests {
             frames[0].data.len(),
             frames[1].data.len()
         ));
+    }
+    #[test]
+    fn colour_is_read_from_the_sps() {
+        let record = crate::codecs::fixtures::from_hex(
+            crate::codecs::fixtures::HVCC_BT2020_PQ,
+        );
+        let mut warnings = Vec::new();
+        let params = Hevc.read_params(
+            Stored {
+                codec_private: Some(&record),
+                first_frame: None,
+            },
+            &mut warnings,
+        );
+        assert!(
+            !warnings
+                .iter()
+                .any(|warning| matches!(warning, ParamWarning::Header { .. })),
+            "{warnings:?}"
+        );
+        assert_eq!(params.colour, CodedColour {
+            matrix_coefficients: Some(9),
+            transfer_characteristics: Some(16),
+            missing: false,
+        });
     }
 }

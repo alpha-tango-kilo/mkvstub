@@ -9,6 +9,8 @@ mod avc;
 mod bits;
 mod cabac;
 mod eac3;
+#[cfg(test)]
+pub(crate) mod fixtures;
 mod flac;
 mod hevc;
 mod mp3;
@@ -51,6 +53,46 @@ pub(crate) struct ReadParams {
     pub level: Option<&'static str>,
     /// The channel layout.
     pub channel_layout: Option<ChannelLayout>,
+    /// The colour a video bitstream's own headers signal.
+    pub colour: CodedColour,
+}
+
+/// Colour codes (ITU-T H.273) from a video bitstream's own headers: the
+/// SPS's VUI for AVC and HEVC, the sequence header for AV1. Most encoders
+/// signal colour only there, not in Matroska's `Colour`. Unspecified codes
+/// are left out.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct CodedColour {
+    /// The matrix coefficients.
+    pub matrix_coefficients: Option<u64>,
+    /// The transfer characteristics.
+    pub transfer_characteristics: Option<u64>,
+    /// Whether the header is missing from the configuration record, as when
+    /// parameter sets are only sent in-band.
+    pub missing: bool,
+}
+
+impl CodedColour {
+    /// From the codes as a bitstream stores them, where 2 is unspecified.
+    pub(crate) fn new(
+        matrix_coefficients: u8,
+        transfer_characteristics: u8,
+    ) -> Self {
+        let specified = |code: u8| (code != 2).then_some(u64::from(code));
+        Self {
+            matrix_coefficients: specified(matrix_coefficients),
+            transfer_characteristics: specified(transfer_characteristics),
+            missing: false,
+        }
+    }
+
+    /// For a header missing from the configuration record.
+    pub(crate) fn missing() -> Self {
+        Self {
+            missing: true,
+            ..Self::default()
+        }
+    }
 }
 
 /// Codec parameters that can't be read back from a file.
@@ -102,6 +144,14 @@ pub enum ParamWarning {
         acmod: u8,
         /// Whether there's an LFE channel.
         lfe: bool,
+    },
+    /// The header that signals the bitstream's colour can't be parsed.
+    #[error("the {codec} {header} is malformed; its colour is left out")]
+    Header {
+        /// The codec.
+        codec: Codec,
+        /// The header, e.g. `SPS`.
+        header: &'static str,
     },
     /// The level isn't one of the codec's.
     #[error("{codec} level {level_idc} isn't a level; left out")]

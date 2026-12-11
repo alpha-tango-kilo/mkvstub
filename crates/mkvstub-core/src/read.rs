@@ -141,6 +141,16 @@ pub enum Warning {
         /// Why it isn't valid.
         source: LanguageError,
     },
+    /// A video track's codec configuration has no parameter sets, as when
+    /// they're only sent in-band, and Matroska's `Colour` gives none either.
+    #[error(
+        "track {track}'s colour is neither in its codec configuration nor in \
+         Matroska's Colour; left out"
+    )]
+    NoColour {
+        /// The track number.
+        track: u64,
+    },
     /// A video track's matrix coefficients have no colour space name.
     #[error(
         "track {track}'s matrix coefficients {code} have no colour space in \
@@ -908,31 +918,40 @@ impl Reader {
                 _ => {},
             }
         }
-        let mut colour_space = ColourSpace::default();
-        let mut colour_transfer = None;
+        // Matroska's `Colour` overrides the bitstream's own, as in players;
+        // 2 is unspecified in both, the same as leaving it out.
+        let params = self.params(track, codec, entry);
+        let mut matrix = params.colour.matrix_coefficients;
+        let mut transfer = params.colour.transfer_characteristics;
         for child in colour {
             match child {
-                MatroskaSpec::MatrixCoefficients(code) => {
-                    match ColourSpace::from_matrix_coefficients(code) {
-                        Some(space) => colour_space = space,
-                        None => self
-                            .warn(Warning::MatrixCoefficients { track, code }),
-                    }
+                MatroskaSpec::MatrixCoefficients(code) if code != 2 => {
+                    matrix = Some(code);
                 },
-                // 2 is unspecified, the same as leaving it out.
-                MatroskaSpec::TransferCharacteristics(2) => {},
-                MatroskaSpec::TransferCharacteristics(code) => {
-                    match ColourTransfer::from_transfer_characteristics(code) {
-                        Some(transfer) => colour_transfer = Some(transfer),
-                        None => self.warn(Warning::TransferCharacteristics {
-                            track,
-                            code,
-                        }),
-                    }
+                MatroskaSpec::TransferCharacteristics(code) if code != 2 => {
+                    transfer = Some(code);
                 },
                 _ => {},
             }
         }
+        if params.colour.missing && matrix.is_none() && transfer.is_none() {
+            self.warn(Warning::NoColour { track });
+        }
+        let colour_space = match matrix {
+            Some(code) => ColourSpace::from_matrix_coefficients(code)
+                .unwrap_or_else(|| {
+                    self.warn(Warning::MatrixCoefficients { track, code });
+                    ColourSpace::default()
+                }),
+            None => ColourSpace::default(),
+        };
+        let colour_transfer = transfer.and_then(|code| {
+            let transfer = ColourTransfer::from_transfer_characteristics(code);
+            if transfer.is_none() {
+                self.warn(Warning::TransferCharacteristics { track, code });
+            }
+            transfer
+        });
 
         let mut dv_profile = None;
         for mapping in &entry.block_addition_mappings {
@@ -940,7 +959,6 @@ impl Reader {
                 dv_profile.or_else(|| self.dolby_vision(track, mapping));
         }
 
-        let params = self.params(track, codec, entry);
         let frame_rate = match entry.default_duration {
             Some(ns) => {
                 FrameRate::from_frame_duration_ns(ns).unwrap_or_else(|| {
@@ -1686,6 +1704,69 @@ mod tests {
         let reading = read_bytes(&file);
         assert!(reading.warnings.is_empty(), "{:?}", reading.warnings);
         assert_eq!(reading.spec, read_bytes(&bytes).spec);
+    }
+
+    /// A file built from `toml`, with its `CodecPrivate` replaced.
+    fn with_codec_private(toml: &str, codec_private: &str) -> Vec<u8> {
+        let bytes = build(&spec(toml)).unwrap();
+        let codec_private = crate::codecs::fixtures::from_hex(codec_private);
+        let mut file = Vec::new();
+        let mut writer = WebmWriter::new(&mut file);
+        for tag in WebmIterator::new(&bytes[..], &[]) {
+            let tag = match tag.unwrap() {
+                MatroskaSpec::CodecPrivate(_) => {
+                    MatroskaSpec::CodecPrivate(codec_private.clone())
+                },
+                tag => tag,
+            };
+            writer.write(&tag).unwrap();
+        }
+        writer.flush().unwrap();
+        drop(writer);
+        file
+    }
+
+    #[test]
+    fn colour_comes_from_the_bitstream_unless_matroska_gives_it() {
+        use crate::codecs::fixtures::HVCC_BT2020_PQ;
+        let video = |reading: Reading| reading.spec.video[0].clone();
+
+        let plain = "[[video]]\ncodec = \"hevc\"\nprofile = \"main10\"\n";
+        let reading = read_bytes(&with_codec_private(plain, HVCC_BT2020_PQ));
+        assert!(reading.warnings.is_empty(), "{:?}", reading.warnings);
+        let read = video(reading);
+        assert_eq!(read.colour_space, Some(ColourSpace::Bt2020nc));
+        assert_eq!(read.colour_transfer, Some(ColourTransfer::Pq));
+
+        let tagged = format!(
+            "{plain}colour_space = \"bt709\"\ncolour_transfer = \"bt709\"\n"
+        );
+        let read =
+            video(read_bytes(&with_codec_private(&tagged, HVCC_BT2020_PQ)));
+        assert_eq!(read.colour_space, Some(ColourSpace::Bt709));
+        assert_eq!(read.colour_transfer, Some(ColourTransfer::Bt709));
+    }
+
+    #[test]
+    fn missing_parameter_sets_warn_only_without_matroska_colour() {
+        use crate::codecs::fixtures::HVCC_NO_PARAMETER_SETS;
+        let plain = "[[video]]\ncodec = \"hevc\"\nprofile = \"main10\"\n";
+        let reading =
+            read_bytes(&with_codec_private(plain, HVCC_NO_PARAMETER_SETS));
+        assert!(
+            matches!(&reading.warnings[..], [Warning::NoColour { track: 1 }]),
+            "{:?}",
+            reading.warnings
+        );
+
+        let tagged = format!("{plain}colour_space = \"bt2020nc\"\n");
+        let reading =
+            read_bytes(&with_codec_private(&tagged, HVCC_NO_PARAMETER_SETS));
+        assert!(reading.warnings.is_empty(), "{:?}", reading.warnings);
+        assert_eq!(
+            reading.spec.video[0].colour_space,
+            Some(ColourSpace::Bt2020nc)
+        );
     }
 
     #[test]

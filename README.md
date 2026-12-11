@@ -154,6 +154,11 @@ add on their own: mkvmerge's statistics tags (`BPS`, `DURATION`,
 `NUMBER_OF_FRAMES`, `NUMBER_OF_BYTES` and `_STATISTICS_*`), and ffmpeg's
 `ENCODER` and track `DURATION` tags.
 
+A video track's colour comes from Matroska's `Colour` element, or, where
+that leaves it unspecified, from the codec's own headers in `CodecPrivate`:
+the SPS for H.264 and H.265, the sequence header for AV1. Most encoders
+signal colour only there.
+
 `mkv2toml` reads only a file's headers, plus its first few clusters when an
 audio track's layout is in its frames, so it's quick on large files.
 

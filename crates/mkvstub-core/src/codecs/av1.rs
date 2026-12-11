@@ -12,9 +12,10 @@
 
 use bitstream_io::BitWrite;
 use mp4_atom::{Atom, Av1c, Encode};
+use scuffle_av1::{ObuHeader, ObuType, seq::SequenceHeaderObu};
 
 use super::{
-    CodecImpl, Frame, ParamWarning, ReadParams, Stored,
+    CodecImpl, CodedColour, Frame, ParamWarning, ReadParams, Stored,
     bits::{self, Writer},
     symbol::Encoder,
 };
@@ -120,6 +121,15 @@ const PARTITION_VERT_B: usize = 7;
 const PARTITION_HORZ_4: usize = 8;
 const PARTITION_VERT_4: usize = 9;
 
+/// The sequence header that starts an `av1C`'s configOBUs, if it parses.
+fn read_sequence_header(mut config_obus: &[u8]) -> Option<SequenceHeaderObu> {
+    let header = ObuHeader::parse(&mut config_obus).ok()?;
+    if header.obu_type != ObuType::SequenceHeader {
+        return None;
+    }
+    SequenceHeaderObu::parse(header, &mut config_obus).ok()
+}
+
 impl CodecImpl for Av1 {
     fn codec_private(
         &self,
@@ -180,9 +190,29 @@ impl CodecImpl for Av1 {
                 level_idc: level_idx,
             });
         }
+        // The configOBUs are optional, but when there are any, the first is
+        // the sequence header.
+        let colour = if av1c.config_obus.is_empty() {
+            CodedColour::missing()
+        } else if let Some(sequence_header) =
+            read_sequence_header(&av1c.config_obus)
+        {
+            let colour = sequence_header.color_config;
+            CodedColour::new(
+                colour.matrix_coefficients,
+                colour.transfer_characteristics,
+            )
+        } else {
+            warnings.push(ParamWarning::Header {
+                codec: Codec::Av1,
+                header: "sequence header",
+            });
+            CodedColour::default()
+        };
         ReadParams {
             profile: profile.map(Av1Profile::name),
             level: level.map(|level| level.name()),
+            colour,
             ..ReadParams::default()
         }
     }
@@ -761,5 +791,30 @@ mod tests {
         let tiles = Tiles::new(480, 270);
         assert_eq!(tiles.col_starts, [0, 480]);
         assert_eq!(tiles.row_starts, [0, 270]);
+    }
+    #[test]
+    fn colour_is_read_from_the_sequence_header() {
+        let record = crate::codecs::fixtures::from_hex(
+            crate::codecs::fixtures::AV1C_BT2020_PQ,
+        );
+        let mut warnings = Vec::new();
+        let params = Av1.read_params(
+            Stored {
+                codec_private: Some(&record),
+                first_frame: None,
+            },
+            &mut warnings,
+        );
+        assert!(
+            !warnings
+                .iter()
+                .any(|warning| matches!(warning, ParamWarning::Header { .. })),
+            "{warnings:?}"
+        );
+        assert_eq!(params.colour, CodedColour {
+            matrix_coefficients: Some(9),
+            transfer_characteristics: Some(16),
+            missing: false,
+        });
     }
 }

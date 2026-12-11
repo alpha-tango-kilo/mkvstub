@@ -12,9 +12,10 @@
 
 use bitstream_io::BitWrite;
 use mp4_atom::{Atom, Avcc, AvccExt, Encode};
+use scuffle_h264::Sps;
 
 use super::{
-    CodecImpl, Frame, ParamWarning, ReadParams, Stored,
+    CodecImpl, CodedColour, Frame, ParamWarning, ReadParams, Stored,
     bits::{self, ExpGolomb, Writer},
 };
 use crate::{
@@ -113,9 +114,31 @@ impl CodecImpl for Avc {
                 level_idc,
             });
         }
+        let colour = match avcc.sequence_parameter_sets.first() {
+            None => CodedColour::missing(),
+            Some(sps) => match Sps::parse_with_emulation_prevention(&sps[..]) {
+                Ok(sps) => sps.color_config.map_or_else(
+                    CodedColour::default,
+                    |colour| {
+                        CodedColour::new(
+                            colour.matrix_coefficients,
+                            colour.transfer_characteristics,
+                        )
+                    },
+                ),
+                Err(_) => {
+                    warnings.push(ParamWarning::Header {
+                        codec: Codec::Avc,
+                        header: "SPS",
+                    });
+                    CodedColour::default()
+                },
+            },
+        };
         ReadParams {
             profile: profile.map(|profile| profile.name()),
             level: level.map(AvcLevel::name),
+            colour,
             ..ReadParams::default()
         }
     }
@@ -476,5 +499,30 @@ mod tests {
             assert_eq!(length as usize, frame.data.len() - 4);
         }
         insta::assert_snapshot!(hex(&p.data));
+    }
+    #[test]
+    fn colour_is_read_from_the_sps() {
+        let record = crate::codecs::fixtures::from_hex(
+            crate::codecs::fixtures::AVCC_BT709,
+        );
+        let mut warnings = Vec::new();
+        let params = Avc.read_params(
+            Stored {
+                codec_private: Some(&record),
+                first_frame: None,
+            },
+            &mut warnings,
+        );
+        assert!(
+            !warnings
+                .iter()
+                .any(|warning| matches!(warning, ParamWarning::Header { .. })),
+            "{warnings:?}"
+        );
+        assert_eq!(params.colour, CodedColour {
+            matrix_coefficients: Some(1),
+            transfer_characteristics: Some(1),
+            missing: false,
+        });
     }
 }
