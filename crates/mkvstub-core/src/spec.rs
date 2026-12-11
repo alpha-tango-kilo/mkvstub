@@ -345,14 +345,31 @@ impl FrameRate {
     }
 
     /// The frame rate a `DefaultDuration` was written for: the one with the
-    /// smallest denominator, up to NTSC's 1001, whose rounded frame duration
-    /// is exactly `ns`.
+    /// smallest denominator, up to NTSC's 1001, whose frame duration rounds
+    /// to exactly `ns`, as mkvstub writes it. Failing that, the one whose
+    /// duration truncates to `ns`, as many muxers write it: 24 fps is often
+    /// 41666666 ns. Rounding comes first, as some rate's truncated duration
+    /// can equal another's rounded one.
     pub fn from_frame_duration_ns(ns: u64) -> Option<Self> {
-        (1..=1001).find_map(|denominator: u32| {
-            let numerator =
-                (1_000_000_000 * u64::from(denominator) + ns / 2) / ns;
-            let rate = Self::new(u32::try_from(numerator).ok()?, denominator)?;
-            (rate.frame_duration_ns() == ns).then_some(rate)
+        if ns == 0 {
+            return None;
+        }
+        let rate = |denominator: u32, numerator: u64| {
+            Self::new(u32::try_from(numerator).ok()?, denominator)
+        };
+        let scaled = |denominator: u32| 1_000_000_000 * u64::from(denominator);
+        let rounded = (1..=1001).find_map(|denominator| {
+            let numerator = (scaled(denominator) + ns / 2) / ns;
+            rate(denominator, numerator)
+                .filter(|rate| rate.frame_duration_ns() == ns)
+        });
+        rounded.or_else(|| {
+            (1..=1001).find_map(|denominator| {
+                let numerator = scaled(denominator) / ns;
+                rate(denominator, numerator).filter(|rate| {
+                    scaled(rate.denominator) / u64::from(rate.numerator) == ns
+                })
+            })
         })
     }
 }
@@ -972,8 +989,21 @@ mod tests {
             FrameRate::from_frame_duration_ns(41_708_375),
             FrameRate::new(2_997, 125)
         );
-        // No rate with a denominator up to 1001 lasts exactly this long.
-        assert_eq!(FrameRate::from_frame_duration_ns(41_708_000), None);
+        // Muxers often truncate instead: 24 fps is 41666666.67 ns, and
+        // 13978/583 (the 23.976 x264 writes for some Blu-ray rips) is
+        // 41708398.91 ns.
+        assert_eq!(
+            FrameRate::from_frame_duration_ns(41_666_666),
+            FrameRate::new(24, 1)
+        );
+        assert_eq!(
+            FrameRate::from_frame_duration_ns(41_708_398),
+            FrameRate::new(13_978, 583)
+        );
+        // No rate with a denominator up to 1001 lasts this long, rounded or
+        // truncated.
+        assert_eq!(FrameRate::from_frame_duration_ns(41_708_002), None);
+        assert_eq!(FrameRate::from_frame_duration_ns(0), None);
     }
 
     #[test]
