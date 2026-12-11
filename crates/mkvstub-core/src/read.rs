@@ -8,17 +8,23 @@
 //! `Attachments` are parsed. Clusters are entered only until each audio
 //! track's first frame is found, which gives the channel layout for codecs
 //! that don't store it in `CodecPrivate` (AC-3 and E-AC-3); everything else
-//! is skipped by seeking past it, so reading a large file only touches its
-//! start and its headers. An element of unknown size (a cluster from a live
-//! stream) can't be skipped that way, so its children are walked and skipped
-//! instead.
+//! is skipped by seeking past it. An element of unknown size (a cluster from
+//! a live stream) can't be skipped that way, so its children are walked and
+//! skipped instead.
+//!
+//! Once the clusters are no longer needed, a file with a `SeekHead` isn't
+//! walked any further: the elements its `SeekHead`s list after that point
+//! are read directly, and the walk stops. A film has thousands of clusters,
+//! and on a hard drive seeking past each one takes minutes. Muxers list
+//! `Tags` and `Attachments` in the `SeekHead`, as players rely on it to find
+//! them.
 //!
 //! Whatever a spec can't describe is left out with a warning: tracks of
 //! codecs mkvstub doesn't know, values with no spec equivalent, and tags
 //! that target chapters, editions or attachments.
 
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap, HashSet},
     io::{self, Read, Seek, SeekFrom},
 };
 
@@ -346,11 +352,13 @@ pub fn read(
     let segment = header(&mut file)?
         .filter(|header| header.id == id(&MatroskaSpec::Segment(Master::Start)))
         .ok_or(ReadError::NoSegment)?;
-    let end = match segment.size {
-        Some(size) => Some(file.stream_position()? + size),
-        None => None,
-    };
+    // `SeekPosition`s count from here.
+    let segment_start = file.stream_position()?;
+    let end = segment.size.map(|size| segment_start + size);
     let cluster = id(&MatroskaSpec::Cluster(Master::Start));
+    let seek_head = id(&MatroskaSpec::SeekHead(Master::Start));
+    // Where the `SeekHead`s say elements are, by position.
+    let mut index = BTreeMap::new();
     let blocks = [
         id(&MatroskaSpec::SimpleBlock(Vec::new())),
         id(&MatroskaSpec::BlockGroup(Master::Start)),
@@ -373,11 +381,30 @@ pub fn read(
                 break;
             }
         }
+        let position = file.stream_position()?;
         let Some(header) = header(&mut file)? else {
             break;
         };
         let needs_frames = !audio_tracks.is_empty();
-        if wanted.contains(&header.id) {
+        if header.id == seek_head {
+            index_seek_head(
+                parse(&mut file, header)?,
+                segment_start,
+                &mut index,
+            );
+        } else if header.id == cluster
+            && !(needs_frames && clusters < FRAME_CLUSTERS)
+            && !index.is_empty()
+        {
+            elements.extend(read_indexed(
+                &mut file,
+                index,
+                segment_start,
+                position,
+                &wanted,
+            )?);
+            break;
+        } else if wanted.contains(&header.id) {
             let element = parse(&mut file, header)?;
             if let MatroskaSpec::Tracks(Master::Full(entries)) = &element {
                 audio_tracks.extend(entries.iter().filter_map(audio_track));
@@ -448,6 +475,75 @@ pub fn read(
 
 /// How many clusters are searched for audio tracks' first frames.
 const FRAME_CLUSTERS: usize = 16;
+
+/// Adds the elements a `SeekHead` lists to `index`, by absolute position.
+fn index_seek_head(
+    seek_head: MatroskaSpec,
+    segment_start: u64,
+    index: &mut BTreeMap<u64, u64>,
+) {
+    let MatroskaSpec::SeekHead(seek_head) = seek_head else {
+        return;
+    };
+    for seek in children_of(seek_head) {
+        let MatroskaSpec::Seek(seek) = seek else {
+            continue;
+        };
+        let (mut element, mut position) = (None, None);
+        for child in children_of(seek) {
+            match child {
+                MatroskaSpec::SeekID(bytes) if bytes.len() <= 8 => {
+                    element = Some(
+                        bytes
+                            .iter()
+                            .fold(0, |id, &byte| id << 8 | u64::from(byte)),
+                    );
+                },
+                MatroskaSpec::SeekPosition(at) => position = Some(at),
+                _ => {},
+            }
+        }
+        if let (Some(element), Some(at)) = (element, position) {
+            index.insert(segment_start + at, element);
+        }
+    }
+}
+
+/// Reads the wanted elements `index` lists after `from`, following any
+/// further `SeekHead`s it lists. An entry that doesn't point at the element
+/// it names, or points past the end of the file, is out of date, and
+/// ignored.
+fn read_indexed(
+    file: &mut (impl Read + Seek),
+    mut index: BTreeMap<u64, u64>,
+    segment_start: u64,
+    from: u64,
+    wanted: &[u64],
+) -> Result<Vec<MatroskaSpec>, ReadError> {
+    let seek_head = id(&MatroskaSpec::SeekHead(Master::Start));
+    let mut visited = HashSet::new();
+    let mut elements = Vec::new();
+    loop {
+        let next = index.range(from..).find(|&(position, element)| {
+            !visited.contains(position)
+                && (*element == seek_head || wanted.contains(element))
+        });
+        let Some((&position, &element)) = next else {
+            break;
+        };
+        visited.insert(position);
+        file.seek(SeekFrom::Start(position))?;
+        let Some(header) = header(file)?.filter(|h| h.id == element) else {
+            continue;
+        };
+        if element == seek_head {
+            index_seek_head(parse(file, header)?, segment_start, &mut index);
+        } else {
+            elements.push(parse(file, header)?);
+        }
+    }
+    Ok(elements)
+}
 
 /// A `TrackEntry`'s track number, if it's an audio track.
 fn audio_track(entry: &MatroskaSpec) -> Option<u64> {
@@ -589,6 +685,7 @@ fn parse(
     }
     let mut tags = WebmIterator::new(&raw[..], &[
         MatroskaSpec::Ebml(Master::Start),
+        MatroskaSpec::SeekHead(Master::Start),
         MatroskaSpec::Info(Master::Start),
         MatroskaSpec::Tracks(Master::Start),
         MatroskaSpec::Tags(Master::Start),
@@ -1479,6 +1576,116 @@ mod tests {
         let (live, original) = (read_bytes(&live), read_bytes(&bytes));
         assert!(live.warnings.is_empty(), "{:?}", live.warnings);
         assert_eq!(live.spec, original.spec);
+    }
+
+    /// The bytes of each of a file's top-level elements, by ID: the EBML
+    /// header, then the segment's children.
+    fn top_level(bytes: &[u8]) -> HashMap<u64, Vec<u8>> {
+        let mut file = Cursor::new(bytes);
+        let mut elements = HashMap::new();
+        let segment = id(&MatroskaSpec::Segment(Master::Start));
+        while let Some(header) = header(&mut file).unwrap() {
+            if header.id == segment {
+                continue;
+            }
+            let start = file.position() as usize - header.raw.len();
+            let end = file.position() as usize + header.size.unwrap() as usize;
+            elements.insert(header.id, bytes[start..end].to_vec());
+            file.set_position(end as u64);
+        }
+        elements
+    }
+
+    /// An element with a one-byte size.
+    fn element(id: u64, content: &[u8]) -> Vec<u8> {
+        let id = id.to_be_bytes().into_iter().skip_while(|&b| b == 0);
+        let size = u8::try_from(content.len()).unwrap();
+        assert!(size < 0x7F);
+        [id.collect(), vec![0x80 | size], content.to_vec()].concat()
+    }
+
+    /// A `SeekHead` listing elements by ID and position. Positions are
+    /// written in 8 bytes, so its size doesn't depend on them.
+    fn seek_head(entries: &[(u64, u64)]) -> Vec<u8> {
+        let seek = |&(listed, at): &(u64, u64)| {
+            let listed =
+                listed.to_be_bytes().into_iter().skip_while(|&b| b == 0);
+            element(
+                0x4DBB,
+                &[
+                    element(0x53AB, &listed.collect::<Vec<_>>()),
+                    element(0x53AC, &at.to_be_bytes()),
+                ]
+                .concat(),
+            )
+        };
+        element(
+            id(&MatroskaSpec::SeekHead(Master::Start)),
+            &entries.iter().flat_map(seek).collect::<Vec<_>>(),
+        )
+    }
+
+    #[test]
+    fn metadata_listed_in_seek_heads_is_read_without_walking_clusters() {
+        let toml = r#"
+            name = "T"
+            tags = { COMMENT = "c" }
+            [[video]]
+            codec = "avc"
+        "#;
+        let bytes = build(&spec(toml)).unwrap();
+        let elements = top_level(&bytes);
+        let of = |tag: fn(Master<MatroskaSpec>) -> MatroskaSpec| {
+            tag(Master::Start).get_id()
+        };
+        let part = |tag| elements[&of(tag)].clone();
+        // A Void claiming 64 GiB: walking past it runs off the end of the
+        // file, so what comes after it can only be found through a SeekHead.
+        let void = [0xEC, 0x01, 0x00, 0x00, 0x00, 0x10, 0x00, 0x00, 0x00];
+        let middle = [
+            part(MatroskaSpec::Info),
+            part(MatroskaSpec::Tracks),
+            part(MatroskaSpec::Cluster),
+            void.to_vec(),
+        ]
+        .concat();
+
+        // The first SeekHead lists the second, after the void, which lists
+        // the tags. The first also has an out-of-date entry, naming
+        // attachments where the info is. Positions count from the segment's
+        // content.
+        let first_len = seek_head(&[
+            (of(MatroskaSpec::SeekHead), 0),
+            (of(MatroskaSpec::Attachments), 0),
+        ])
+        .len() as u64;
+        let second_at = first_len + middle.len() as u64;
+        let first = seek_head(&[
+            (of(MatroskaSpec::SeekHead), second_at),
+            (of(MatroskaSpec::Attachments), first_len),
+        ]);
+        let second_len = seek_head(&[(of(MatroskaSpec::Tags), 0)]).len() as u64;
+        let second =
+            seek_head(&[(of(MatroskaSpec::Tags), second_at + second_len)]);
+        // The segment has an unknown size, so it runs to the end of the
+        // file.
+        let segment = [
+            0x18, 0x53, 0x80, 0x67, 0x01, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+            0xFF,
+        ];
+        let file = [
+            part(MatroskaSpec::Ebml),
+            segment.to_vec(),
+            first,
+            middle,
+            second,
+            part(MatroskaSpec::Tags),
+        ]
+        .concat();
+
+        let reading = read_bytes(&file);
+        assert!(reading.warnings.is_empty(), "{:?}", reading.warnings);
+        assert_eq!(reading.spec, read_bytes(&bytes).spec);
     }
 
     #[test]
