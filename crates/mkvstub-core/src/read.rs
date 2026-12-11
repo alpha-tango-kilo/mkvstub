@@ -294,6 +294,9 @@ pub enum Warning {
         /// The tag name.
         tag: String,
     },
+    /// A tag has an empty name, which a spec can't hold.
+    #[error("a tag has no name; left out")]
+    UnnamedTag,
     /// Two tags would have the same key in a spec.
     #[error("tag {key:?} is given more than once; only the first is kept")]
     DuplicateTag {
@@ -1255,6 +1258,10 @@ impl Reader {
             self.warn(Warning::BinaryTag { tag: name });
             return None;
         }
+        if name.is_empty() {
+            self.warn(Warning::UnnamedTag);
+            return None;
+        }
         // Matroska's default tag language is undetermined.
         let language = language_bcp47.or(language);
         let lang = language
@@ -1706,24 +1713,56 @@ mod tests {
         assert_eq!(reading.spec, read_bytes(&bytes).spec);
     }
 
-    /// A file built from `toml`, with its `CodecPrivate` replaced.
-    fn with_codec_private(toml: &str, codec_private: &str) -> Vec<u8> {
+    /// A file built from `toml`, with each element passed through `edit`.
+    fn rewritten(
+        toml: &str,
+        edit: impl Fn(MatroskaSpec) -> MatroskaSpec,
+    ) -> Vec<u8> {
         let bytes = build(&spec(toml)).unwrap();
-        let codec_private = crate::codecs::fixtures::from_hex(codec_private);
         let mut file = Vec::new();
         let mut writer = WebmWriter::new(&mut file);
         for tag in WebmIterator::new(&bytes[..], &[]) {
-            let tag = match tag.unwrap() {
-                MatroskaSpec::CodecPrivate(_) => {
-                    MatroskaSpec::CodecPrivate(codec_private.clone())
-                },
-                tag => tag,
-            };
-            writer.write(&tag).unwrap();
+            writer.write(&edit(tag.unwrap())).unwrap();
         }
         writer.flush().unwrap();
         drop(writer);
         file
+    }
+
+    /// A file built from `toml`, with its `CodecPrivate` replaced.
+    fn with_codec_private(toml: &str, codec_private: &str) -> Vec<u8> {
+        let codec_private = crate::codecs::fixtures::from_hex(codec_private);
+        rewritten(toml, |tag| match tag {
+            MatroskaSpec::CodecPrivate(_) => {
+                MatroskaSpec::CodecPrivate(codec_private.clone())
+            },
+            tag => tag,
+        })
+    }
+
+    #[test]
+    fn unnamed_tags_are_left_out() {
+        let toml = r#"
+            [[video]]
+            codec = "avc"
+            tags = { EMPTY = "x", KEPT = "y" }
+        "#;
+        let bytes = rewritten(toml, |tag| match tag {
+            MatroskaSpec::TagName(name) if name == "EMPTY" => {
+                MatroskaSpec::TagName(String::new())
+            },
+            tag => tag,
+        });
+        let reading = read_bytes(&bytes);
+        assert!(
+            matches!(&reading.warnings[..], [Warning::UnnamedTag]),
+            "{:?}",
+            reading.warnings
+        );
+        let tags = &reading.spec.video[0].tags;
+        assert_eq!(tags.keys().collect::<Vec<_>>(), ["KEPT"]);
+        // The spec read builds.
+        build(&reading.spec).unwrap();
     }
 
     #[test]
