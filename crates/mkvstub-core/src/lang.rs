@@ -45,7 +45,9 @@ impl Language {
     };
 
     /// The ISO 639-2/B code for Matroska's `Language` and `TagLanguage`
-    /// elements: `und` for languages that ISO 639-2 doesn't cover.
+    /// elements. For a language ISO 639-2 doesn't cover, that of its
+    /// macrolanguage, as mkvmerge writes: `chi` for Cantonese, `yue`.
+    /// Otherwise `und`.
     pub fn iso639_2(&self) -> &str {
         self.iso639_2
     }
@@ -92,7 +94,10 @@ impl FromStr for Language {
         // Everything after the primary subtag: script, region, variants...
         let rest = &tag.as_str()[primary.len()..];
         let iso639_2 = if code.code_2b.is_empty() {
-            "und"
+            macrolanguage(&code)
+                .map(|macrolanguage| macrolanguage.code_2b)
+                .filter(|code| !code.is_empty())
+                .unwrap_or("und")
         } else {
             code.code_2b
         };
@@ -111,6 +116,23 @@ fn lookup(code: &str) -> Option<LanguageCode> {
             .or_else(|| rust_iso639::from_code_3(code)),
         _ => None,
     }
+}
+
+/// The macrolanguage an individual language belongs to, such as Chinese
+/// for Cantonese.
+///
+/// This is slow: `rust_iso639` only maps macrolanguages to their individual
+/// languages, not back, so it scans every ISO 639 entry (about 7,900) and
+/// each one's individual languages. It's only called for languages ISO
+/// 639-2 has no code for, which are rare, so it isn't worth an index.
+fn macrolanguage(code: &LanguageCode) -> Option<&'static LanguageCode> {
+    let individual = code.code_3;
+    rust_iso639::ALL_CODES.iter().find(|macrolanguage| {
+        macrolanguage
+            .individual_languages
+            .iter()
+            .any(|language| language.code == individual)
+    })
 }
 
 /// The shortest code for a language, as BCP-47 requires.
@@ -166,7 +188,11 @@ mod tests {
 
     #[test]
     fn languages_outside_639_2_need_bcp47() {
-        assert_eq!(parsed("yue"), ("und", Some("yue".into())));
+        // In ISO 639-2 they're written as their macrolanguage, if any.
+        assert_eq!(parsed("yue"), ("chi", Some("yue".into())));
+        assert_eq!(parsed("yue-Hant"), ("chi", Some("yue-Hant".into())));
+        assert_eq!(parsed("arb"), ("ara", Some("arb".into())));
+        assert_eq!(parsed("aaa"), ("und", Some("aaa".into())));
     }
 
     #[test]
