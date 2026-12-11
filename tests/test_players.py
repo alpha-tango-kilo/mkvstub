@@ -549,6 +549,46 @@ CASES = [
         ],
     ),
     Case(
+        id="mpeg2",
+        build=lambda: MkvBuilder().video(codec=codec.MPEG2),
+        tracks=[
+            Track(
+                "video",
+                "V_MPEG2",
+                "mpeg2video",
+                default=True,
+                ffprobe_fields={
+                    "profile": "Main",
+                    "level": 4,
+                    "width": 1920,
+                    "height": 1080,
+                    "pix_fmt": "yuv420p",
+                    "r_frame_rate": "24000/1001",
+                },
+            )
+        ],
+    ),
+    Case(
+        id="mpeg2-dvd",
+        build=lambda: MkvBuilder().video(
+            codec=codec.MPEG2, width=720, height=576, frame_rate=25
+        ),
+        tracks=[
+            Track(
+                "video",
+                "V_MPEG2",
+                "mpeg2video",
+                default=True,
+                ffprobe_fields={
+                    "level": 8,
+                    "width": 720,
+                    "height": 576,
+                    "r_frame_rate": "25/1",
+                },
+            )
+        ],
+    ),
+    Case(
         id="mpeg4",
         build=lambda: MkvBuilder().video(codec=codec.MPEG4),
         tracks=[

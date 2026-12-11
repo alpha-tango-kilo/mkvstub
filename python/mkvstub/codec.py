@@ -133,6 +133,13 @@ class Mpeg4(VideoCodec):
 
 
 @dataclass(frozen=True)
+class Mpeg2(VideoCodec):
+    """MPEG-2 video."""
+
+    spec_name: ClassVar[str] = "mpeg2"
+
+
+@dataclass(frozen=True)
 class Vp9(VideoCodec):
     """VP9. Recognised but unsupported: building with it fails."""
 
@@ -274,6 +281,7 @@ AV1 = Av1()
 AVC = Avc()
 HEVC = Hevc()
 MPEG4 = Mpeg4()
+MPEG2 = Mpeg2()
 VP9 = Vp9()
 AAC = Aac()
 AC3 = Ac3()

@@ -1896,6 +1896,15 @@ mod tests {
     }
 
     #[test]
+    fn mpeg2_reads_back() {
+        let spec = round_trip(
+            "[[video]]\ncodec = \"mpeg2\"\nwidth = 720\nheight = \
+             576\nframe_rate = 25\n",
+        );
+        assert_eq!(spec.video[0].codec, Codec::Mpeg2);
+    }
+
+    #[test]
     fn ssa_reads_back() {
         let spec = round_trip(
             "[[video]]\ncodec = \"avc\"\n[[subtitle]]\ncodec = \"ssa\"\n",

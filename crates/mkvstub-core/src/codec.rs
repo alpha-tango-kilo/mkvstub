@@ -58,6 +58,8 @@ pub enum Codec {
     Hevc,
     /// MPEG-4 Part 2 (ASP).
     Mpeg4,
+    /// MPEG-2 video.
+    Mpeg2,
     /// VP9 (unsupported).
     Vp9,
     /// AAC.
@@ -108,11 +110,12 @@ pub struct UnknownCodec {
 
 impl Codec {
     /// Every codec, in a stable order.
-    pub const ALL: [Self; 23] = [
+    pub const ALL: [Self; 24] = [
         Self::Av1,
         Self::Avc,
         Self::Hevc,
         Self::Mpeg4,
+        Self::Mpeg2,
         Self::Vp9,
         Self::Aac,
         Self::Ac3,
@@ -141,6 +144,7 @@ impl Codec {
             Self::Avc => "avc",
             Self::Hevc => "hevc",
             Self::Mpeg4 => "mpeg4",
+            Self::Mpeg2 => "mpeg2",
             Self::Vp9 => "vp9",
             Self::Aac => "aac",
             Self::Ac3 => "ac3",
@@ -169,6 +173,7 @@ impl Codec {
             Self::Avc => &["h264", "h.264"],
             Self::Hevc => &["h265", "h.265"],
             Self::Mpeg4 => &["mpeg-4"],
+            Self::Mpeg2 => &["mpeg-2", "mpeg2video"],
             Self::Ddp => &["eac3", "e-ac3", "e-ac-3"],
             Self::DtsX => &["dts:x"],
             Self::Srt => &["subrip"],
@@ -181,9 +186,12 @@ impl Codec {
     /// The kind of track this codec belongs to.
     pub const fn kind(self) -> TrackKind {
         match self {
-            Self::Av1 | Self::Avc | Self::Hevc | Self::Mpeg4 | Self::Vp9 => {
-                TrackKind::Video
-            },
+            Self::Av1
+            | Self::Avc
+            | Self::Hevc
+            | Self::Mpeg4
+            | Self::Mpeg2
+            | Self::Vp9 => TrackKind::Video,
             Self::Aac
             | Self::Ac3
             | Self::Ddp
@@ -215,6 +223,7 @@ impl Codec {
             Self::Avc => "V_MPEG4/ISO/AVC",
             Self::Hevc => "V_MPEGH/ISO/HEVC",
             Self::Mpeg4 => "V_MPEG4/ISO/ASP",
+            Self::Mpeg2 => "V_MPEG2",
             Self::Vp9 => "V_VP9",
             Self::Aac => "A_AAC",
             Self::Ac3 => "A_AC3",
@@ -247,6 +256,7 @@ impl Codec {
             "V_MPEG4/ISO/ASP" | "V_MPEG4/ISO/SP" | "V_MPEG4/ISO/AP" => {
                 Self::Mpeg4
             },
+            "V_MPEG2" => Self::Mpeg2,
             "V_VP9" => Self::Vp9,
             "A_AC3" => Self::Ac3,
             "A_EAC3" => Self::Ddp,

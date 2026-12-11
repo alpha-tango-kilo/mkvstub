@@ -261,6 +261,26 @@ pub enum ResolveError {
         /// The track's codec.
         codec: Codec,
     },
+    /// A frame rate the codec can't express.
+    #[error("{track}: {codec} can't carry a frame rate of {frame_rate}")]
+    CodecFrameRate {
+        /// The track.
+        track: TrackRef,
+        /// The codec.
+        codec: Codec,
+        /// The frame rate.
+        frame_rate: FrameRate,
+    },
+    /// A picture larger than the codec can describe.
+    #[error("{track}: {codec} pictures are at most {max} pixels each way")]
+    CodecSize {
+        /// The track.
+        track: TrackRef,
+        /// The codec.
+        codec: Codec,
+        /// The largest width or height.
+        max: u32,
+    },
     /// A FourCC on a codec other than MPEG-4 Part 2.
     #[error("{track}: only MPEG-4 Part 2 is stored with a FourCC, not {codec}")]
     FourccCodec {
@@ -576,6 +596,23 @@ fn resolve_video(
     if video.tier.is_some() && video.codec != Codec::Hevc {
         return Err(ResolveError::Tier { track });
     }
+    if video.codec == Codec::Mpeg2 {
+        let max = crate::codecs::MPEG2_MAX_SIZE;
+        if width > max || height > max {
+            return Err(ResolveError::CodecSize {
+                track,
+                codec: video.codec,
+                max,
+            });
+        }
+        if crate::codecs::mpeg2_frame_rate(frame_rate(video)).is_none() {
+            return Err(ResolveError::CodecFrameRate {
+                track,
+                codec: video.codec,
+                frame_rate: frame_rate(video),
+            });
+        }
+    }
     let fourcc = match &video.fourcc {
         None => None,
         Some(_) if video.codec != Codec::Mpeg4 => {
@@ -658,7 +695,9 @@ fn resolve_video(
                 level,
             }
         },
-        Codec::Mpeg4 if video.profile.is_some() || video.level.is_some() => {
+        Codec::Mpeg4 | Codec::Mpeg2
+            if video.profile.is_some() || video.level.is_some() =>
+        {
             return Err(ResolveError::NoParams {
                 track,
                 codec: video.codec,
@@ -1155,6 +1194,37 @@ mod tests {
             resolve(&spec("avc", "XVID")),
             Err(ResolveError::FourccCodec {
                 codec: Codec::Avc,
+                ..
+            })
+        ));
+    }
+    #[test]
+    fn mpeg2_frame_rates_and_sizes() {
+        let spec = |extra: &str| {
+            Spec::from_toml(&format!("[[video]]\ncodec = \"mpeg2\"\n{extra}"))
+                .unwrap()
+        };
+        assert!(resolve(&spec("frame_rate = 25\n")).is_ok());
+        // 23.976 as x264 writes some Blu-ray rips isn't one of MPEG-2's.
+        assert!(matches!(
+            resolve(&spec("frame_rate = \"13978/583\"\n")),
+            Err(ResolveError::CodecFrameRate {
+                codec: Codec::Mpeg2,
+                ..
+            })
+        ));
+        assert!(matches!(
+            resolve(&spec("width = 16384\n")),
+            Err(ResolveError::CodecSize {
+                codec: Codec::Mpeg2,
+                max: 16_383,
+                ..
+            })
+        ));
+        assert!(matches!(
+            resolve(&spec("level = \"4\"\n")),
+            Err(ResolveError::NoParams {
+                codec: Codec::Mpeg2,
                 ..
             })
         ));

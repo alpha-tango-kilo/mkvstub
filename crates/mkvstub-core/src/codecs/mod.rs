@@ -17,6 +17,7 @@ mod hdr10_plus;
 mod hevc;
 mod mp2;
 mod mp3;
+mod mpeg2;
 mod mpeg4;
 mod opus;
 mod pgs;
@@ -169,6 +170,10 @@ pub enum ParamWarning {
     },
 }
 
+pub(crate) use mpeg2::{
+    MAX_SIZE as MPEG2_MAX_SIZE, frame_rate_code as mpeg2_frame_rate,
+};
+
 /// What a file stores for a track, for reading its codec parameters.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Stored<'a> {
@@ -247,6 +252,7 @@ pub(crate) fn implementation(codec: Codec) -> Option<&'static dyn CodecImpl> {
         Codec::Mp2 => Some(&mp2::Mp2),
         Codec::Mp3 => Some(&mp3::Mp3),
         Codec::Mpeg4 => Some(&mpeg4::Mpeg4),
+        Codec::Mpeg2 => Some(&mpeg2::Mpeg2),
         Codec::Opus => Some(&opus::Opus),
         Codec::Pgs => Some(&pgs::Pgs),
         Codec::Srt => Some(&srt::Srt),

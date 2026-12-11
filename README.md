@@ -251,6 +251,7 @@ In Python, that's `{"MY-TAG": Tag("x", lang="pt-BR")}`. Tags go on the file
 | | H.264 | `avc` (`h264`) | profiles `baseline`, `main`, `high` (default); levels `1` to `6.2` (default `4`) |
 | | H.265 | `hevc` (`h265`) | profiles `main` (default), `main10`; tiers `main` (default), `high` (level 4 and up); levels `1` to `6.2` (default `4`) |
 | | MPEG-4 Part 2 | `mpeg4` | |
+| | MPEG-2 | `mpeg2` (`mpeg-2`, `mpeg2video`) | Main profile, at the smallest level that fits the size. Frame rates are MPEG-2's own: 24000/1001, 24, 25, 30000/1001, 30, 50, 60000/1001 and 60, or one of them times (n + 1) / (d + 1), with n up to 3 and d up to 31. |
 | | VP9 | `vp9` | not yet supported |
 | Audio | AAC | `aac` | `1.0`, `2.0`, `3.0`, `4.0`, `5.0`, `5.1`, `7.1` |
 | | Dolby Digital | `ac3` | `1.0`, `2.0`, `2.1`, `3.0`, `4.0`, `5.0`, `5.1` |
