@@ -146,7 +146,7 @@
           "$ref": "#/$defs/DvProfile"
         },
         "hdr10_plus": {
-          "description": "Whether every frame carries HDR10+ dynamic metadata (SMPTE ST\n2094-40). HEVC only.",
+          "description": "Whether every frame carries HDR10+ dynamic metadata (SMPTE ST\n2094-40). HEVC and AV1 only.",
           "type": "boolean"
         },
         "frame_rate": {

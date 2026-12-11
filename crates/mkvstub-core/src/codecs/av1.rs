@@ -17,6 +17,7 @@ use scuffle_av1::{ObuHeader, ObuType, seq::SequenceHeaderObu};
 use super::{
     CodecImpl, CodedColour, Frame, ParamWarning, ReadParams, Stored,
     bits::{self, Writer},
+    hdr10_plus,
     symbol::Encoder,
 };
 use crate::{
@@ -120,6 +121,24 @@ const PARTITION_VERT_A: usize = 6;
 const PARTITION_VERT_B: usize = 7;
 const PARTITION_HORZ_4: usize = 8;
 const PARTITION_VERT_4: usize = 9;
+
+/// A metadata OBU with an ITU-T T.35 payload.
+fn t35_metadata(payload: &[u8]) -> Vec<u8> {
+    // metadata_type 4, ITU-T T.35, then trailing bits: the payload is whole
+    // bytes, so a one bit and seven zeros.
+    let metadata = [&[METADATA_TYPE_ITUT_T35][..], payload, &[0x80]];
+    obu(OBU_METADATA, &metadata.concat())
+}
+
+/// Whether `frame` has HDR10+ metadata: an ITU-T T.35 metadata OBU with an
+/// HDR10+ payload.
+fn has_hdr10_plus(frame: &[u8]) -> bool {
+    read_obus(frame).any(|(header, payload)| {
+        header.obu_type == ObuType::Metadata
+            && payload.first() == Some(&METADATA_TYPE_ITUT_T35)
+            && hdr10_plus::contains_payload(payload)
+    })
+}
 
 /// The OBUs in `obus`: each header, with its payload. Stops at one that
 /// doesn't parse.
@@ -242,6 +261,7 @@ impl CodecImpl for Av1 {
             profile: profile.map(Av1Profile::name),
             level: level.map(|level| level.name()),
             colour,
+            hdr10_plus: stored.first_frame.is_some_and(has_hdr10_plus),
             ..ReadParams::default()
         }
     }
@@ -256,13 +276,13 @@ impl CodecImpl for Av1 {
         let header = sequence_header(video, level);
         let frame = key_frame(video);
         let rpus = dolby_vision::av1_t35_payloads(video, 2);
+        let hdr10_plus = video.hdr10_plus.then(hdr10_plus::t35_payload);
         (0..2)
             .map(|i| {
                 let mut data = header.clone();
-                if let Some(rpu) = rpus.get(i) {
-                    // metadata_type 4, ITU-T T.35, then trailing bits.
-                    let payload = [&[METADATA_TYPE_ITUT_T35][..], rpu, &[0x80]];
-                    data.extend(obu(OBU_METADATA, &payload.concat()));
+                let t35 = rpus.get(i).into_iter().chain(&hdr10_plus);
+                for payload in t35 {
+                    data.extend(t35_metadata(payload));
                 }
                 data.extend(&frame);
                 Frame {

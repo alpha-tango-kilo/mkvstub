@@ -12,6 +12,7 @@ mod eac3;
 #[cfg(test)]
 pub(crate) mod fixtures;
 mod flac;
+mod hdr10_plus;
 mod hevc;
 mod mp3;
 mod mpeg4;

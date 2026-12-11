@@ -258,8 +258,11 @@ pub enum ResolveError {
         /// The track's codec.
         codec: Codec,
     },
-    /// HDR10+ metadata on a codec other than HEVC.
-    #[error("{track}: HDR10+ metadata is only written for HEVC, not {codec}")]
+    /// HDR10+ metadata on a codec other than HEVC or AV1.
+    #[error(
+        "{track}: HDR10+ metadata is only written for HEVC and AV1, not \
+         {codec}"
+    )]
     Hdr10Plus {
         /// The track.
         track: TrackRef,
@@ -552,7 +555,7 @@ fn resolve_video(
         return Err(ResolveError::Tier { track });
     }
     let hdr10_plus = video.hdr10_plus;
-    if hdr10_plus && video.codec != Codec::Hevc {
+    if hdr10_plus && !matches!(video.codec, Codec::Hevc | Codec::Av1) {
         return Err(ResolveError::Hdr10Plus {
             track,
             codec: video.codec,
@@ -1067,7 +1070,7 @@ mod tests {
         ));
     }
     #[test]
-    fn only_hevc_has_hdr10_plus() {
+    fn only_hevc_and_av1_have_hdr10_plus() {
         let spec = |codec: &str| {
             Spec::from_toml(&format!(
                 "[[video]]\ncodec = \"{codec}\"\nhdr10_plus = true\n"
@@ -1075,6 +1078,7 @@ mod tests {
             .unwrap()
         };
         assert!(resolve(&spec("hevc")).is_ok());
+        assert!(resolve(&spec("av1")).is_ok());
         assert!(matches!(
             resolve(&spec("avc")),
             Err(ResolveError::Hdr10Plus {

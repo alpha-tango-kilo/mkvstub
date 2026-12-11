@@ -1809,10 +1809,15 @@ mod tests {
              true\n",
         );
         assert!(spec.video[0].hdr10_plus);
+        let spec =
+            round_trip("[[video]]\ncodec = \"av1\"\nhdr10_plus = true\n");
+        assert!(spec.video[0].hdr10_plus);
         // Without it, it's left out of the spec.
-        let spec = round_trip("[[video]]\ncodec = \"hevc\"\n");
-        assert!(!spec.video[0].hdr10_plus);
-        assert!(!spec.to_toml().unwrap().contains("hdr10_plus"));
+        for codec in ["hevc", "av1"] {
+            let spec = round_trip(&format!("[[video]]\ncodec = \"{codec}\"\n"));
+            assert!(!spec.video[0].hdr10_plus, "{codec}");
+            assert!(!spec.to_toml().unwrap().contains("hdr10_plus"), "{codec}");
+        }
     }
 
     #[test]

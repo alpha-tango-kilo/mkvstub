@@ -410,6 +410,28 @@ CASES = [
             )
         ],
     ),
+    Case(
+        id="hdr10-plus-av1",
+        build=lambda: MkvBuilder().video(
+            codec=codec.AV1,
+            colour_space="bt2020nc",
+            colour_transfer="pq",
+            hdr10_plus=True,
+        ),
+        tracks=[
+            Track(
+                "video",
+                "V_AV1",
+                "av1",
+                default=True,
+                ffprobe_fields={
+                    "color_space": "bt2020nc",
+                    "color_transfer": "smpte2084",
+                },
+                hdr10_plus=True,
+            )
+        ],
+    ),
     dolby_vision_case(
         "dolby-vision-5",
         lambda: MkvBuilder().video(codec=codec.HEVC, dv_profile="5"),

@@ -18,6 +18,7 @@ use super::{
     CodecImpl, CodedColour, Frame, ParamWarning, ReadParams, Stored,
     bits::{self, ExpGolomb, Writer},
     cabac::{Context, Encoder},
+    hdr10_plus,
 };
 use crate::{
     codec::Codec,
@@ -37,11 +38,6 @@ const NAL_VPS: u8 = 32;
 const NAL_SPS: u8 = 33;
 const NAL_PPS: u8 = 34;
 const NAL_PREFIX_SEI: u8 = 39;
-
-/// How an HDR10+ SEI message's payload starts: ITU-T T.35's country code
-/// for the United States, Samsung's provider code and the oriented code for
-/// SMPTE ST 2094-40, then ST 2094-40's application identifier, 4.
-const HDR10_PLUS_T35: [u8; 6] = [0xB5, 0x00, 0x3C, 0x00, 0x01, 0x04];
 
 /// `slice_type` values.
 const SLICE_P: u32 = 1;
@@ -312,50 +308,10 @@ fn nal_unit(nal_unit_type: u8, rbsp: Writer) -> Vec<u8> {
     nal
 }
 
-/// A prefix SEI with HDR10+ dynamic metadata (SMPTE ST 2094-40), as a
-/// `user_data_registered_itu_t_t35` message. The values describe one
-/// window over the whole picture, for a 400-nit display: plausible for any
-/// HDR video, as the stub's picture isn't real.
+/// A prefix SEI with HDR10+ dynamic metadata, as a
+/// `user_data_registered_itu_t_t35` message.
 fn hdr10_plus_sei() -> Vec<u8> {
-    let payload = written(|w| {
-        for byte in HDR10_PLUS_T35 {
-            w.write::<8, u8>(byte)?;
-        }
-        w.write::<8, u8>(1)?; // application_version
-        w.write::<2, u8>(1)?; // num_windows
-        w.write::<27, u32>(400)?; // targeted_system_display_maximum_luminance
-        w.write_bit(false)?; // targeted_system_display_actual_peak_luminance_flag
-        // maxscl for R, G and B, then average_maxrgb, in 0.00001 units of
-        // 10,000 nits.
-        for maxscl in [40_000u32, 40_000, 40_000] {
-            w.write::<17, u32>(maxscl)?;
-        }
-        w.write::<17, u32>(5_000)?; // average_maxrgb
-        // num_distribution_maxrgb_percentiles, then each percentage and
-        // percentile, as HDR10+ profile A has.
-        let percentiles: [(u8, u32); 9] = [
-            (1, 0),
-            (5, 100),
-            (10, 200),
-            (25, 1_000),
-            (50, 5_000),
-            (75, 10_000),
-            (90, 20_000),
-            (95, 30_000),
-            (99, 40_000),
-        ];
-        w.write::<4, u8>(9)?;
-        for (percentage, percentile) in percentiles {
-            w.write::<7, u8>(percentage)?;
-            w.write::<17, u32>(percentile)?;
-        }
-        w.write::<10, u16>(0)?; // fraction_bright_pixels
-        w.write_bit(false)?; // mastering_display_actual_peak_luminance_flag
-        w.write_bit(false)?; // tone_mapping_flag
-        w.write_bit(false)?; // color_saturation_mapping_flag
-        w.byte_align()
-    })
-    .into_writer();
+    let payload = hdr10_plus::t35_payload();
     let sei = written(|w| {
         // last_payload_type_byte 4 (user_data_registered_itu_t_t35), then
         // last_payload_size_byte: both under 255, so one byte each.
@@ -368,15 +324,12 @@ fn hdr10_plus_sei() -> Vec<u8> {
 }
 
 /// Whether `frame` has HDR10+ metadata: a prefix SEI with an HDR10+
-/// payload. The payload's start has no `00 00` in it, so it can't be
-/// escaped, and is found as is.
+/// payload.
 fn has_hdr10_plus(frame: &[u8], length_size: usize) -> bool {
     bits::nal_units(frame, length_size).any(|nal| {
         nal.first()
             .is_some_and(|header| header >> 1 & 0x3F == NAL_PREFIX_SEI)
-            && nal
-                .windows(HDR10_PLUS_T35.len())
-                .any(|w| w == HDR10_PLUS_T35)
+            && hdr10_plus::contains_payload(nal)
     })
 }
 

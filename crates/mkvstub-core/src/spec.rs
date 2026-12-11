@@ -128,7 +128,7 @@ pub struct Video {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dv_profile: Option<DvProfile>,
     /// Whether every frame carries HDR10+ dynamic metadata (SMPTE ST
-    /// 2094-40). HEVC only.
+    /// 2094-40). HEVC and AV1 only.
     #[serde(default, skip_serializing_if = "is_false")]
     pub hdr10_plus: bool,
     /// The frame rate. Defaults to 24000/1001 (23.976 fps).
