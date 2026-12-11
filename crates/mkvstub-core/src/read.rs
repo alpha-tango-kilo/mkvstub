@@ -297,8 +297,9 @@ pub enum Warning {
     /// A tag has an empty name, which a spec can't hold.
     #[error("a tag has no name; left out")]
     UnnamedTag,
-    /// Two tags would have the same key in a spec.
-    #[error("tag {key:?} is given more than once; only the first is kept")]
+    /// Two tags would have the same key in a spec. The last is kept, as
+    /// ffmpeg and mkvextract do.
+    #[error("tag {key:?} is given more than once; only the last is kept")]
     DuplicateTag {
         /// The spec key.
         key: String,
@@ -1288,8 +1289,7 @@ impl Reader {
         for tag in tags {
             let (key, value): (String, TagValue) = tags::spec_entry(tag);
             if spec_tags.contains_key(&key) {
-                self.warn(Warning::DuplicateTag { key });
-                continue;
+                self.warn(Warning::DuplicateTag { key: key.clone() });
             }
             spec_tags.insert(key, value);
         }
@@ -1738,6 +1738,34 @@ mod tests {
             },
             tag => tag,
         })
+    }
+
+    #[test]
+    fn of_duplicate_tags_the_last_is_kept() {
+        let toml = r#"
+            tags = { TITLE = "first", OTHER = "last" }
+            [[video]]
+            codec = "avc"
+        "#;
+        let bytes = rewritten(toml, |tag| match tag {
+            MatroskaSpec::TagName(name) if name == "OTHER" => {
+                MatroskaSpec::TagName("TITLE".to_owned())
+            },
+            tag => tag,
+        });
+        let reading = read_bytes(&bytes);
+        assert!(
+            matches!(
+                &reading.warnings[..],
+                [Warning::DuplicateTag { key }] if key == "TITLE"
+            ),
+            "{:?}",
+            reading.warnings
+        );
+        assert_eq!(
+            reading.spec.tags.get("TITLE"),
+            Some(&TagValue::Text("last".to_owned()))
+        );
     }
 
     #[test]
