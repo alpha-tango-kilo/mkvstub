@@ -56,6 +56,17 @@ impl Language {
         self.bcp47.as_deref()
     }
 
+    /// The language as BCP-47 even when ISO 639-2 expresses it fully, with
+    /// the shortest code, as mkvmerge writes `TagLanguageBCP47`: `en` for
+    /// `eng`.
+    pub fn bcp47_always(&self) -> String {
+        self.bcp47.clone().unwrap_or_else(|| {
+            lookup(self.iso639_2)
+                .map_or(self.iso639_2, |code| shortest_code(&code))
+                .to_owned()
+        })
+    }
+
     /// How the language is written back into a spec.
     pub fn spec_name(&self) -> &str {
         self.bcp47().unwrap_or(self.iso639_2)
@@ -129,6 +140,16 @@ mod tests {
         for input in ["de", "ger", "deu"] {
             assert_eq!(parsed(input), ("ger", None), "{input}");
         }
+    }
+
+    #[test]
+    fn bcp47_is_always_available_in_its_shortest_form() {
+        let bcp47 =
+            |input: &str| input.parse::<Language>().unwrap().bcp47_always();
+        assert_eq!(bcp47("eng"), "en");
+        assert_eq!(bcp47("ger"), "de");
+        assert_eq!(bcp47("enm"), "enm");
+        assert_eq!(bcp47("pt-BR"), "pt-BR");
     }
 
     #[test]

@@ -369,11 +369,14 @@ fn tags(file: &File) -> Option<MatroskaSpec> {
 fn tag(targets: MatroskaSpec, tags: &[Tag]) -> MatroskaSpec {
     let simple_tags = tags.iter().map(|tag| {
         let mut simple = vec![MatroskaSpec::TagName(tag.name.clone())];
-        // Matroska's default tag language is "und".
+        // Both language elements are written, as mkvmerge does, since some
+        // readers only look at one of them. An ISO 639-2 code of "und" is
+        // left out, as a missing TagLanguage means "und" anyway, but the
+        // BCP-47 element is still written if there is one.
         if tag.lang.iso639_2() != "und" {
             simple.push(MatroskaSpec::TagLanguage(tag.lang.iso639_2().into()));
-        }
-        if let Some(bcp47) = tag.lang.bcp47() {
+            simple.push(MatroskaSpec::TagLanguageIETF(tag.lang.bcp47_always()));
+        } else if let Some(bcp47) = tag.lang.bcp47() {
             simple.push(MatroskaSpec::TagLanguageIETF(bcp47.into()));
         }
         simple.push(MatroskaSpec::TagString(tag.value.clone()));
