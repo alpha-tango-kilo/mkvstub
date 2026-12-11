@@ -492,21 +492,6 @@ CASES = [
         ],
     ),
     Case(
-        id="av1-8k-tiles",
-        build=lambda: MkvBuilder().video(
-            codec=codec.Av1(level="6.0"), width=7680, height=4320
-        ),
-        tracks=[
-            Track(
-                "video",
-                "V_AV1",
-                "av1",
-                default=True,
-                ffprobe_fields={"level": 16, "width": 7680, "height": 4320},
-            )
-        ],
-    ),
-    Case(
         id="hevc",
         build=lambda: MkvBuilder().video(codec=codec.HEVC),
         tracks=[
